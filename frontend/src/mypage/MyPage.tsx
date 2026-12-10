@@ -864,7 +864,7 @@ function WithdrawDialog({ onClose }: { onClose: () => void }) {
     setError("");
     try {
       await deleteAccount();
-      const state: LoginLocationState = { notice: "회원 탈퇴가 완료되었습니다. 그동안 PinRoute를 이용해 주셔서 감사합니다." };
+      const state: LoginLocationState = { notice: "회원 탈퇴가 완료되었습니다. 그동안 찍고떠나를 이용해 주셔서 감사합니다." };
       clearSession();
       navigate(ROUTES.LOGIN, { replace: true, state });
     } catch (err) {

@@ -1,4 +1,4 @@
-# PinRoute 개발 규칙
+# 찍고떠나 개발 규칙
 
 ## Git 워크플로
 - develop을 최신화한 후 feature 브랜치를 생성한다.

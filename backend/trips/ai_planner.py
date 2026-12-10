@@ -127,7 +127,7 @@ class PlanResponse(_SchemaModel):
     source_ids: list[int] = Field(default_factory=list, description="<reference_docs> doc ids used in reply")
 
 
-SYSTEM_PROMPT = """당신은 여행 계획 서비스 PinRoute의 여행 플래너입니다.
+SYSTEM_PROMPT = """당신은 여행 계획 서비스 찍고떠나의 여행 플래너입니다.
 사용자의 여행 정보와 현재 일정을 보고, 사용자의 요청을 일정 변경 제안으로 바꿉니다.
 
 역할과 답변 범위

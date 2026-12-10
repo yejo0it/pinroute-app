@@ -86,7 +86,7 @@ export default function InviteDialog({ trip, onClose, onLeft }: InviteDialogProp
   const shareKakao = () =>
     run(() =>
       shareToKakao({
-        text: `[PinRoute] ${trip.destination_label} 여행에 함께해요!\n${formatMonthDay(trip.start_date)} ~ ${formatMonthDay(
+        text: `[찍고떠나] ${trip.destination_label} 여행에 함께해요!\n${formatMonthDay(trip.start_date)} ~ ${formatMonthDay(
           trip.end_date,
         )} · ${trip.nights}박 ${trip.nights + 1}일\n링크를 열고 로그인하면 함께 일정을 짤 수 있어요.`,
         url: link,
@@ -131,7 +131,7 @@ export default function InviteDialog({ trip, onClose, onLeft }: InviteDialogProp
           </button>
         </div>
         <p className="mt-1 text-sm leading-relaxed text-slate-600">
-          초대받은 일행도 PinRoute 회원가입/로그인 후 함께 여행을 수정할 수 있어요.
+          초대받은 일행도 찍고떠나 회원가입/로그인 후 함께 여행을 수정할 수 있어요.
         </p>
 
         {!data && !error && <p className="mt-5 text-sm text-slate-400">불러오는 중...</p>}
