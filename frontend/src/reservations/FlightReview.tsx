@@ -1,4 +1,4 @@
-import { AIRPORTS, searchAirports } from "../onboarding/airports";
+import { AIRPORTS, matchAirports, searchAirports } from "../onboarding/airports";
 import type { FlightBooking, ReservationIssue } from "../types/api";
 import ReviewInput from "./ReviewInput";
 import { EMPTY_SEGMENT, getByPath, issueMap, setByPath } from "./reservationUtils";
@@ -14,7 +14,7 @@ interface FlightReviewProps {
 
 const upper = (text: string) => text.toUpperCase();
 
-/** 공항 코드 칸 아래 안내: 찍고떠나 공항 목록과 맞춰 보고, 코드가 없으면 이름으로 후보를 보여 준다. */
+/** 공항 코드 칸 아래 안내: 찍고떠나 공항 목록과 맞춰 보고, 코드가 없으면 이름(한국어·영어·현지어·약칭)으로 후보를 보여 준다. */
 function AirportHint({ code, name, onPick }: { code: string | null; name: string | null; onPick: (code: string) => void }) {
   if (code) {
     const found = AIRPORTS.find((item) => item.code === code);
@@ -24,7 +24,8 @@ function AirportHint({ code, name, onPick }: { code: string | null; name: string
       <p className="mt-1 text-xs text-amber-600">찍고떠나 공항 목록에 없는 코드예요. 맞는지 확인해 주세요.</p>
     ) : null;
   }
-  const candidates = name ? searchAirports(name, 3) : [];
+  const matched = matchAirports(name);
+  const candidates = matched.length > 0 ? matched.slice(0, 4) : name ? searchAirports(name, 3) : [];
   if (candidates.length === 0) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">

@@ -9,3 +9,7 @@
 | `airports.json` | 이 파일이 원본 (백엔드는 쓰지 않음) | 이 파일을 직접 고친다 | `onboarding/airports.ts` |
 
 한 줄에 한 항목으로 두어 데이터 변경 diff를 읽기 쉽게 합니다.
+
+`airports.json`의 `aliases`·`exactAliases`는 예약 확인서의 공항 이름(영어·현지어·약칭)으로 공항 코드를 채울 때 씁니다.
+`aliases`는 긴 이름 안에 들어 있어도 찾는 공항 고유 이름(예: `Narita`), `exactAliases`는 같은 도시의 다른 공항과 헷갈릴 수 있어
+그 이름만 적혀 있을 때만 찾는 도시 이름(예: `Frankfurt`)입니다.
