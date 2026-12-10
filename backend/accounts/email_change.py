@@ -74,24 +74,24 @@ def send_confirm_email(new_email, link, nickname):
     if not settings.DEBUG and not settings.EMAIL_HOST:
         raise EmailChangeError("인증 메일을 보낼 수 없어요. 잠시 후 다시 시도해 주세요.", 503)
 
-    subject = "[찍고떠나]이메일 인증"
+    subject = "[ㅌㅌ]이메일 인증"
     text = (
-        f"안녕하세요. {nickname}님.\n찍고떠나 입니다.\n\n"
+        f"안녕하세요. {nickname}님.\nㅌㅌ 입니다.\n\n"
         "계정 이메일 변경을 완료하시려면\n"
         f"등록하신 이메일 주소({new_email})의 인증이 필요합니다. "
         "아래 링크를 클릭하여 기존 계정으로 로그인 후 이메일 변경을 완료해주세요.\n\n"
-        "찍고떠나 회원 본인이 아니라면 이 메세지를 무시해 주시기 바랍니다.\n\n"
+        "ㅌㅌ 회원 본인이 아니라면 이 메세지를 무시해 주시기 바랍니다.\n\n"
         f"변경 이메일 인증하기: {link}\n\n감사합니다."
     )
     html = f"""
 <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a;font-size:14px;line-height:1.7">
-  <p style="margin:0 0 16px">안녕하세요. {escape(nickname)}님.<br>찍고떠나 입니다.</p>
+  <p style="margin:0 0 16px">안녕하세요. {escape(nickname)}님.<br>ㅌㅌ 입니다.</p>
   <p style="margin:0 0 16px;color:#334155">
     계정 이메일 변경을 완료하시려면<br>
     등록하신 이메일 주소(<b>{escape(new_email)}</b>)의 인증이 필요합니다.
     아래 버튼을 클릭하여 기존 계정으로 로그인 후 이메일 변경을 완료해주세요.
   </p>
-  <p style="margin:0 0 24px;color:#64748b">찍고떠나 회원 본인이 아니라면 이 메세지를 무시해 주시기 바랍니다.</p>
+  <p style="margin:0 0 24px;color:#64748b">ㅌㅌ 회원 본인이 아니라면 이 메세지를 무시해 주시기 바랍니다.</p>
   <a href="{escape(link)}"
      style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;
             font-weight:600;padding:12px 20px;border-radius:12px">변경 이메일 인증하기</a>
