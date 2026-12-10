@@ -1,7 +1,8 @@
 """
 예약 확인서 분석 API (1단계).
 
-- POST /api/v1/reservations/analyze/   multipart(file, type=flight|hotel) -> 추출·정규화·검증한 예약 정보
+- POST /api/v1/reservations/analyze/   multipart(file 또는 항공권 이미지 files 여러 장, type=flight|hotel)
+                                       -> 추출·정규화·검증한 예약 정보 + notices(읽지 못한·중복된 이미지 안내)
 - POST /api/v1/reservations/validate/  사용자가 고친 예약 정보를 같은 방식으로 검증(모델 호출 없음)
 둘 다 검증된 '예약 정보 객체'를 같은 모양({kind, document, valid, errors, warnings})으로 돌려준다.
 여행·항공편·숙소에는 아무것도 저장하지 않고, 업로드 파일도 저장하지 않는다. 문서 내용·파일 이름은 기록하지 않는다.
@@ -13,16 +14,17 @@ import logging
 from django.conf import settings
 from django.http import Http404
 from rest_framework import serializers, status
+from rest_framework.exceptions import ParseError
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
-from . import extract, files, validate
+from . import extract, files, merge, validate
 from . import trips as reservation_trips
 from . import attach
-from .schemas import KINDS
+from .schemas import FLIGHT, KINDS
 
 logger = logging.getLogger(__name__)
 
@@ -82,21 +84,52 @@ class ReservationView(APIView):
         super().initial(request, *args, **kwargs)
 
 
+# 요청 본문 상한: 파일 합계 상한 + multipart 경계·필드 여유. 넘으면 본문을 읽기 전에 거절한다.
+# (FILE_UPLOAD_MAX_MEMORY_SIZE와 같은 11MB라 업로드 파일은 임시 파일 없이 메모리에서만 다룬다)
+MAX_ANALYZE_REQUEST_BYTES = files.MAX_TOTAL_BYTES + 1024 * 1024
+
+
 class AnalyzeView(ReservationView):
+    """
+    `file` 한 개(PDF·JPG·PNG) 또는 항공권 이미지 `files` 여러 장(JPG·PNG, 최대 4장·합계 10MB)을 받는다.
+    여러 장은 모델을 한 번만 부르고 같은 항공편을 하나로 합친 뒤, 읽지 못한·중복된 이미지를 notices로 알려 준다.
+    """
+
     parser_classes = [MultiPartParser]
+
+    def initial(self, request, *args, **kwargs):
+        # 인증(세션 인증의 CSRF 확인은 본문을 읽는다)보다 먼저, 본문을 읽지 않고 크기만 확인한다.
+        if getattr(settings, "RESERVATION_ANALYSIS_ENABLED", False):
+            try:
+                length = int(request.META.get("CONTENT_LENGTH") or 0)
+            except ValueError:
+                length = 0
+            if length > MAX_ANALYZE_REQUEST_BYTES:
+                raise ParseError("파일은 합계 10MB 이하로 올려 주세요.")
+        super().initial(request, *args, **kwargs)
 
     def post(self, request):
         kind = request.data.get("type")
-        upload = request.FILES.get("file")
+        uploads = request.FILES.getlist("files") or ([request.FILES["file"]] if "file" in request.FILES else [])
         if kind not in KINDS:
             return Response({"detail": "예약 종류(항공권·숙소)를 선택해 주세요."}, status=status.HTTP_400_BAD_REQUEST)
-        if upload is None:
+        if not uploads:
             return Response({"detail": "파일을 선택해 주세요."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(uploads) > 1 and kind != FLIGHT:
+            return Response({"detail": "숙소 예약 확인서는 한 번에 한 개만 올릴 수 있어요."}, status=status.HTTP_400_BAD_REQUEST)
 
+        indexes = [0]
         try:
-            prepared = files.prepare(upload)
+            if len(uploads) == 1:
+                prepared = files.prepare(uploads[0])
+            else:
+                documents, indexes = files.prepare_many(uploads)
+                prepared = documents if len(documents) > 1 else documents[0]
         except files.ReservationFileError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            body = {"detail": str(exc)}
+            if exc.index is not None:
+                body["file_index"] = exc.index
+            return Response(body, status=status.HTTP_400_BAD_REQUEST)
 
         limited = check_limits(request, self)
         if limited:
@@ -104,12 +137,29 @@ class AnalyzeView(ReservationView):
 
         try:
             parsed = extract.extract(kind, prepared)
-            result = validate.build_result(kind, parsed.model_dump())
         except extract.ReservationAiError as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
 
-        logger.info("reservation analyzed kind=%s method=%s pages=%d valid=%s", kind, prepared.method, prepared.pages, result["valid"])
-        return Response({**result, "method": prepared.method, "pages": prepared.pages})
+        notices = [
+            f"{index + 1}번째 이미지는 앞의 이미지와 같은 파일이라 한 번만 읽었어요."
+            for index in range(len(uploads)) if index not in indexes
+        ]
+        if isinstance(prepared, list):
+            raw = parsed.model_dump()
+            unreadable = sorted({n for n in raw.pop("unreadable_images", []) if isinstance(n, int) and 1 <= n <= len(indexes)})
+            notices += [f"{indexes[n - 1] + 1}번째 이미지에서 항공권 정보를 찾지 못했어요." for n in unreadable]
+            document, conflicts = merge.combine(validate.normalize(kind, raw))
+            result = validate.build_result(kind, document)
+            result["warnings"] += conflicts
+            method, pages = files.IMAGE, len(prepared)
+        else:
+            result = validate.build_result(kind, parsed.model_dump())
+            method, pages = prepared.method, prepared.pages
+
+        logger.info(
+            "reservation analyzed kind=%s method=%s pages=%d files=%d valid=%s", kind, method, pages, len(uploads), result["valid"]
+        )
+        return Response({**result, "method": method, "pages": pages, "notices": notices})
 
 
 class ValidateView(ReservationView):

@@ -41,6 +41,14 @@ class FlightDocument(BaseModel):
     itineraries: list[FlightItinerary]
 
 
+class FlightImagesDocument(FlightDocument):
+    """항공권 이미지 여러 장을 한 번에 읽을 때의 응답. 읽지 못한 이미지 번호를 함께 받는다."""
+
+    unreadable_images: list[int] = Field(
+        description="항공권 예약 정보를 찾을 수 없었던 이미지 번호(1부터). 모두 읽었으면 빈 목록"
+    )
+
+
 class HotelStay(BaseModel):
     """숙소 예약 한 건."""
 

@@ -4,11 +4,19 @@ import type { FlightBooking, HotelBooking, ReservationKind, ReservationResult } 
 import FlightReview from "./FlightReview";
 import HotelReview from "./HotelReview";
 import ReservationUpload from "./ReservationUpload";
-import { emptyFlight, emptyHotel } from "./reservationUtils";
+import { emptyFlight, emptyHotel, fillAirportCodes } from "./reservationUtils";
 
 type Step =
   | { phase: "upload" }
-  | { phase: "review"; original: FlightBooking | HotelBooking; draft: FlightBooking | HotelBooking; result: ReservationResult; manual: boolean };
+  | {
+      phase: "review";
+      original: FlightBooking | HotelBooking;
+      draft: FlightBooking | HotelBooking;
+      result: ReservationResult;
+      manual: boolean;
+      /** 분석 안내(읽지 못한·중복된 이미지) */
+      notices?: string[];
+    };
 
 interface ReservationFlowProps {
   /** 사용자가 확인을 마쳐 서버 검증을 통과한 예약 정보가 나오면 호출된다(2·3단계가 이 값을 여행 생성·추가에 쓴다). */
@@ -47,6 +55,25 @@ export default function ReservationFlow({ onConfirmed, fixedKind, initial = null
       const empty = kind === "flight" ? emptyFlight() : emptyHotel();
       return { phase: "review", original: empty, draft: empty, result: { kind, document: empty, valid: false, errors: [], warnings: [] }, manual: true };
     });
+
+  /**
+   * 분석이 끝나면 확인 화면으로 넘어간다. 항공권은 비어 있는 공항 코드를 공항 이름으로 채우고(하나로 특정될 때만),
+   * 채운 값으로 다시 검증해(모델 호출 없음) 오류 표시를 맞춘다.
+   */
+  const showAnalyzed = async (result: ReservationResult) => {
+    let reviewed = result;
+    if (result.kind === "flight") {
+      const { document, filled } = fillAirportCodes(result.document as FlightBooking);
+      if (filled.length > 0) {
+        try {
+          reviewed = await validateReservation(result.kind, document);
+        } catch {
+          reviewed = { ...result, document }; // 다시 검증하지 못해도 확인 버튼에서 검증한다.
+        }
+      }
+    }
+    setStep({ phase: "review", original: result.document, draft: reviewed.document, result: reviewed, manual: false, notices: result.notices });
+  };
 
   const confirm = async () => {
     if (step.phase !== "review") return;
@@ -92,9 +119,7 @@ export default function ReservationFlow({ onConfirmed, fixedKind, initial = null
           key={kind}
           kind={kind}
           onManual={startManual}
-          onAnalyzed={(result) =>
-            setStep({ phase: "review", original: result.document, draft: result.document, result, manual: false })
-          }
+          onAnalyzed={showAnalyzed}
         />
       ) : (
         <div className="space-y-4">
@@ -108,6 +133,13 @@ export default function ReservationFlow({ onConfirmed, fixedKind, initial = null
               다시 업로드
             </button>
           </div>
+          {step.notices && step.notices.length > 0 && (
+            <ul className="space-y-0.5 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-700" role="status">
+              {step.notices.map((notice) => (
+                <li key={notice}>{notice}</li>
+              ))}
+            </ul>
+          )}
 
           {kind === "flight" ? (
             <FlightReview

@@ -1,3 +1,4 @@
+import { resolveAirportCode } from "../onboarding/airports";
 import type {
   FlightBooking,
   FlightSegmentData,
@@ -77,3 +78,25 @@ export function issueMap(issues: ReservationIssue[]): Map<string, string> {
 
 /** 입력 칸의 문자열 -> 저장할 값(비면 null, 앞뒤 공백 제거) */
 export const toValue = (text: string): string | null => text.trim() || null;
+
+/**
+ * 공항 코드가 비어 있는 구간에 공항 이름으로 찾은 코드를 채운다(공항 목록에서 하나로 특정될 때만).
+ * 이미 있는 코드는 그대로 두고, 후보가 없거나 여러 개면 비워 둔다(화면에서 후보를 골라 준다). 채운 칸의 경로를 함께 돌려준다.
+ */
+export function fillAirportCodes(document: FlightBooking): { document: FlightBooking; filled: string[] } {
+  let next = document;
+  const filled: string[] = [];
+  document.itineraries.forEach((itinerary, index) =>
+    itinerary.segments.forEach((segment, number) => {
+      for (const side of ["departure", "arrival"] as const) {
+        if (segment[`${side}_airport_code`]) continue;
+        const code = resolveAirportCode(segment[`${side}_airport_name`]);
+        if (!code) continue;
+        const path = `itineraries.${index}.segments.${number}.${side}_airport_code`;
+        next = setByPath(next, path, code);
+        filled.push(path);
+      }
+    }),
+  );
+  return { document: next, filled };
+}

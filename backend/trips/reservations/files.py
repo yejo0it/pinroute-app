@@ -1,8 +1,10 @@
 """
 예약 확인서 파일 검증과 전처리.
 
-- 확장자·Content-Type을 믿지 않고 파일 내용으로 형식을 확인한다(PDF는 `%PDF`, 이미지는 Pillow로 열어 본다).
+- 지원 형식은 PDF·JPEG·PNG다. 파일 내용의 시그니처(Magic Bytes)로 실제 형식을 판별하고, 확장자와 Content-Type이
+  그 형식과 맞지 않으면(확장자만 바꾼 위장 파일 등) 거절한다. 이미지는 Pillow로 열어 형식을 한 번 더 확인한다.
 - 크기(10MB)·PDF 쪽수(5쪽)·이미지 크기를 제한하고, 손상·암호가 걸린 PDF를 거절한다.
+- 항공권 이미지는 여러 장(최대 4장, 합계 10MB)을 함께 올릴 수 있다(prepare_many). 내용이 같은 파일은 한 번만 쓴다.
 - PDF는 별도 프로세스(pdf_worker)에서 구조를 검사한다: 시간·메모리·출력 크기를 제한하고(제한을 걸지 못하면 검사하지 않는다),
   표준 출력은 메모리 위 익명 파일로 받아 1MB까지만 읽고 표준 오류는 버린다. JavaScript·자동 실행 동작·첨부 파일 등
   위험 요소가 있으면 거절한다. 스크립트·첨부 파일은 실행하거나 열지 않는다. 사용자에게는 이유를 알기 쉬운 안내만 보이고
@@ -12,6 +14,7 @@
 - 파일 이름은 쓰지 않고, 아무 곳에도 기록하지 않는다.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -33,16 +36,34 @@ MAX_PDF_OUTPUT_BYTES = 1024 * 1024  # 검사 프로세스 출력을 읽는 상�
 MAX_IMAGE_PIXELS = 40_000_000  # 압축 폭탄 같은 거대한 이미지를 열기 전에 거절한다.
 MAX_IMAGE_SIDE = 1568  # 모델이 더 큰 이미지는 어차피 줄여서 읽는다.
 MIN_IMAGE_SIDE = 200
-ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
+ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG"}
 # 텍스트 PDF로 볼 최소 글자 수(공백 제외). 이보다 적으면 스캔본으로 보고 PDF를 그대로(이미지 인식) 보낸다.
 MIN_TEXT_CHARS = 120
 MAX_TEXT_CHARS = 30_000
+# 여러 장 올리기(항공권 이미지): 개수·합계 크기 상한
+MAX_FILES = 4
+MAX_TOTAL_BYTES = 10 * 1024 * 1024  # 한 장일 때의 상한(MAX_BYTES)과 같다
 
 PDF_TEXT, PDF_VISUAL, IMAGE = "pdf_text", "pdf_visual", "image"
 
+# 실제 형식은 파일 앞부분의 시그니처로만 정한다. 확장자·Content-Type은 이 형식과 맞는지 확인하는 데만 쓴다.
+SIGNATURES = (("PDF", b"%PDF-"), ("JPEG", b"\xff\xd8\xff"), ("PNG", b"\x89PNG\r\n\x1a\n"))
+EXTENSIONS = {".pdf": "PDF", ".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG"}
+MEDIA_TYPES = {"application/pdf": "PDF", "image/jpeg": "JPEG", "image/jpg": "JPEG", "image/pjpeg": "JPEG", "image/png": "PNG"}
+# 형식을 알려 주지 않는 Content-Type(일부 클라이언트가 보낸다). 이 경우 확장자와 내용만 대조한다.
+UNSPECIFIED_MEDIA_TYPES = {"", "application/octet-stream"}
+
+UNSUPPORTED_MESSAGE = "PDF, JPG, PNG 파일만 올릴 수 있어요."
+MISMATCH_MESSAGE = "파일 확장자와 실제 파일 형식이 달라요. 원본 파일을 다시 올려 주세요."
+BROKEN_IMAGE_MESSAGE = "지원하지 않거나 손상된 파일이에요. PDF, JPG, PNG 파일을 올려 주세요."
+
 
 class ReservationFileError(Exception):
-    """사용자에게 그대로 보여줄 수 있는 파일 오류 메시지."""
+    """사용자에게 그대로 보여줄 수 있는 파일 오류 메시지. index는 여러 장 올리기에서 문제가 된 파일 순서(0부터)."""
+
+    def __init__(self, message, index=None):
+        super().__init__(message)
+        self.index = index
 
 
 @dataclass
@@ -54,16 +75,72 @@ class PreparedDocument:
     media_type: str = ""
 
 
-def prepare(upload):
-    """업로드 파일(Django UploadedFile) -> PreparedDocument. 쓸 수 없는 파일이면 ReservationFileError."""
+def detect_format(data):
+    """파일 앞부분의 시그니처 -> 'PDF' / 'JPEG' / 'PNG', 지원하지 않으면 None."""
+    for name, signature in SIGNATURES:
+        if data.startswith(signature):
+            return name
+    return None
+
+
+def _check_declared(upload, actual):
+    """확장자와 Content-Type이 실제 형식과 맞는지 확인한다(파일 이름은 이 판단에만 쓰고 기록하지 않는다)."""
+    extension = os.path.splitext(upload.name or "")[1].lower()
+    if extension not in EXTENSIONS:
+        raise ReservationFileError(UNSUPPORTED_MESSAGE)
+    media_type = (upload.content_type or "").split(";")[0].strip().lower()
+    if EXTENSIONS[extension] != actual or (
+        media_type not in UNSPECIFIED_MEDIA_TYPES and MEDIA_TYPES.get(media_type) != actual
+    ):
+        raise ReservationFileError(MISMATCH_MESSAGE)
+
+
+def _read(upload):
+    """크기·형식을 확인하고 (내용, 실제 형식)을 돌려준다."""
     if upload.size > MAX_BYTES:
         raise ReservationFileError("파일은 10MB 이하로 올려 주세요.")
     if upload.size == 0:
         raise ReservationFileError("빈 파일이에요. 다른 파일을 골라 주세요.")
-    data = upload.read()
-    if data[:5] == b"%PDF-":
+    data = upload.read(MAX_BYTES + 1)
+    actual = detect_format(data)
+    if actual is None:
+        raise ReservationFileError(UNSUPPORTED_MESSAGE)
+    _check_declared(upload, actual)
+    return data, actual
+
+
+def prepare(upload):
+    """업로드 파일(Django UploadedFile) -> PreparedDocument. 쓸 수 없는 파일이면 ReservationFileError."""
+    data, actual = _read(upload)
+    if actual == "PDF":
         return _prepare_pdf(data)
-    return _prepare_image(data)
+    return _prepare_image(data, actual)
+
+
+def prepare_many(uploads):
+    """
+    여러 장의 항공권 이미지 -> (PreparedDocument 목록, 각 문서의 원래 순서 목록).
+    PDF는 섞을 수 없고(한 번에 한 개), 내용이 같은 파일은 한 번만 쓴다. 문제가 있는 파일은 순서를 담아 ReservationFileError.
+    """
+    if len(uploads) > MAX_FILES:
+        raise ReservationFileError(f"이미지는 한 번에 {MAX_FILES}장까지 올릴 수 있어요.")
+    if sum(upload.size for upload in uploads) > MAX_TOTAL_BYTES:
+        raise ReservationFileError(f"이미지는 합계 {MAX_TOTAL_BYTES // (1024 * 1024)}MB 이하로 올려 주세요.")
+    documents, indexes, seen = [], [], set()
+    for index, upload in enumerate(uploads):
+        try:
+            data, actual = _read(upload)
+            if actual == "PDF":
+                raise ReservationFileError("PDF는 한 번에 한 개만 올릴 수 있어요. 여러 장은 JPG·PNG 이미지로 올려 주세요.")
+            digest = hashlib.sha256(data).digest()
+            if digest in seen:
+                continue
+            seen.add(digest)
+            documents.append(_prepare_image(data, actual))
+            indexes.append(index)
+        except ReservationFileError as exc:
+            raise ReservationFileError(f"{index + 1}번째 파일: {exc}", index=index) from exc
+    return documents, indexes
 
 
 PDF_WORKER = Path(__file__).with_name("pdf_worker.py")
@@ -136,20 +213,24 @@ def _prepare_pdf(data):
     return PreparedDocument(method=PDF_VISUAL, pages=pages, data=data, media_type="application/pdf")
 
 
-def _prepare_image(data):
+def _prepare_image(data, expected):
     try:
-        with Image.open(BytesIO(data)) as probe:
-            if probe.format not in ALLOWED_IMAGE_FORMATS:
-                raise ReservationFileError("PDF, JPG, PNG, WEBP 파일만 올릴 수 있어요.")
+        # 시그니처로 정한 형식의 디코더만 쓴다(다른 형식의 디코더가 이 파일을 읽지 않게).
+        with Image.open(BytesIO(data), formats=[expected]) as probe:
+            if probe.format not in ALLOWED_IMAGE_FORMATS or probe.format != expected:
+                raise ReservationFileError(UNSUPPORTED_MESSAGE)
             if probe.width * probe.height > MAX_IMAGE_PIXELS:
                 raise ReservationFileError("이미지가 너무 커요. 크기를 줄여서 다시 올려 주세요.")
             probe.verify()  # 손상된 이미지를 걸러낸다.
-        with Image.open(BytesIO(data)) as image:
+        with Image.open(BytesIO(data), formats=[expected]) as image:
+            if image.format == "JPEG":
+                # 큰 JPEG는 줄인 크기로 바로 디코딩해 메모리를 아낀다(결과는 어차피 긴 변 1568px 이하로 줄인다).
+                image.draft("RGB", (MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
             image = ImageOps.exif_transpose(image).convert("RGB")
     except ReservationFileError:
         raise
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, SyntaxError) as exc:
-        raise ReservationFileError("지원하지 않거나 손상된 파일이에요. PDF, JPG, PNG, WEBP 파일을 올려 주세요.") from exc
+        raise ReservationFileError(BROKEN_IMAGE_MESSAGE) from exc
 
     if min(image.size) < MIN_IMAGE_SIDE:
         raise ReservationFileError("이미지가 너무 작아서 글자를 읽을 수 없어요. 더 큰 이미지를 올려 주세요.")
