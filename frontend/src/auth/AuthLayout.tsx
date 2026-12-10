@@ -24,7 +24,9 @@ export default function AuthLayout({ title, description, children }: AuthLayoutP
           <PinRouteAppIcon size={112} inverse className="shadow-[0_14px_36px_rgba(30,27,75,0.35)]" />
           <div>
             <PinRouteWordmark tone="light" className="text-[40px] leading-none" />
-            <p className="mt-3 text-sm text-indigo-100">핀만 찍으면, 경로는 알아서</p>
+            <p className="mt-3 text-xl font-bold text-indigo-200">Trip, Trip!</p>
+            <p className="mt-10 text-2xl font-bold text-white">일상에서 여행으로.</p>
+            <p className="mt-3 text-base text-indigo-100">AI와 함께 계획하고, 여행하고, 기록하세요.</p>
           </div>
         </div>
       </aside>

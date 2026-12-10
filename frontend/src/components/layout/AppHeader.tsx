@@ -41,7 +41,7 @@ export default function AppHeader() {
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-4 sm:gap-6 sm:px-6">
         <Link to={ROUTES.HOME} className="flex shrink-0 items-center gap-2" aria-label="ㅌㅌ 홈">
           <PinRouteAppIcon size={30} />
-          <PinRouteWordmark className="hidden text-[22px] sm:inline" />
+          <PinRouteWordmark className="hidden text-[32px] leading-none sm:inline" />
         </Link>
 
         <nav aria-label="주 메뉴" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
