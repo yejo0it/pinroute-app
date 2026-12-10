@@ -772,6 +772,8 @@ export interface ReservationResult<D = FlightBooking | HotelBooking> {
   /** 분석 방식(pdf_text · pdf_visual · image). 검증만 한 경우는 없다. */
   method?: string;
   pages?: number;
+  /** 분석 안내(항공권 이미지 여러 장: 읽지 못한·중복된 이미지). 검증만 한 경우는 없다. */
+  notices?: string[];
 }
 
 /** 예약 정보로 만든 여행의 비행 구간 하나. 시각은 각 공항의 현지 시각("HH:MM"). */
