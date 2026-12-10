@@ -1,5 +1,5 @@
 /**
- * 찍고떠나 로고 (디자인 핸드오프 1b "경로로 쓴 P").
+ * ㅌㅌ 로고 (디자인 핸드오프 1b "경로로 쓴 P").
  * 출발점에서 올라간 경로가 한 바퀴 돌아 P를 만들고, 오른쪽 아래 작은 점이 다음 목적지다.
  */
 
@@ -60,7 +60,7 @@ export function PinRouteAppIcon({ size = 112, inverse = false, className = "" }:
   );
 }
 
-/** 워드마크 "찍고" + "떠나". tone="light"는 색 배경 위(흰색 + 인디고-200). */
+/** 워드마크 "ㅌ" + "ㅌ". tone="light"는 색 배경 위(흰색 + 인디고-200). */
 interface PinRouteWordmarkProps {
   tone?: "dark" | "light";
   className?: string;
@@ -71,8 +71,8 @@ export function PinRouteWordmark({ tone = "dark", className = "" }: PinRouteWord
     tone === "light" ? ["text-white", "text-indigo-200"] : ["text-slate-900", "text-indigo-600"];
   return (
     <span className={`font-brand font-extrabold tracking-[-0.03em] ${className}`}>
-      <span className={pin}>찍고</span>
-      <span className={route}>떠나</span>
+      <span className={pin}>ㅌ</span>
+      <span className={route}>ㅌ</span>
     </span>
   );
 }

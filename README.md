@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="frontend/public/favicon.svg" width="72" alt="찍고떠나 로고" />
+<img src="frontend/public/favicon.svg" width="72" alt="ㅌㅌ 로고" />
 
-# 찍고떠나
+# ㅌㅌ
+
+트립트립 · Trip, Trip!
 
 **핀만 찍으면, 경로는 알아서**
 

@@ -14,14 +14,14 @@ interface FlightReviewProps {
 
 const upper = (text: string) => text.toUpperCase();
 
-/** 공항 코드 칸 아래 안내: 찍고떠나 공항 목록과 맞춰 보고, 코드가 없으면 이름(한국어·영어·현지어·약칭)으로 후보를 보여 준다. */
+/** 공항 코드 칸 아래 안내: ㅌㅌ 공항 목록과 맞춰 보고, 코드가 없으면 이름(한국어·영어·현지어·약칭)으로 후보를 보여 준다. */
 function AirportHint({ code, name, onPick }: { code: string | null; name: string | null; onPick: (code: string) => void }) {
   if (code) {
     const found = AIRPORTS.find((item) => item.code === code);
     return found ? (
       <p className="mt-1 text-xs text-slate-400">{found.name}</p>
     ) : /^[A-Z]{3}$/.test(code) ? (
-      <p className="mt-1 text-xs text-amber-600">찍고떠나 공항 목록에 없는 코드예요. 맞는지 확인해 주세요.</p>
+      <p className="mt-1 text-xs text-amber-600">ㅌㅌ 공항 목록에 없는 코드예요. 맞는지 확인해 주세요.</p>
     ) : null;
   }
   const matched = matchAirports(name);

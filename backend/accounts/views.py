@@ -512,7 +512,7 @@ class SocialLinkView(APIView):
     """
     마이페이지 계정 연동.
     `POST /api/v1/auth/me/social/{provider}/` — 인가 코드로 소셜 계정을 지금 계정에 연결한다
-      (카카오 {code, redirect_uri} / 네이버 {code, state}). 다른 찍고떠나 계정에 연결된 소셜 계정이면 409.
+      (카카오 {code, redirect_uri} / 네이버 {code, state}). 다른 ㅌㅌ 계정에 연결된 소셜 계정이면 409.
     `DELETE /api/v1/auth/me/social/{provider}/` — 연결 해제. 비밀번호가 없는 계정의 마지막 소셜 계정은
       로그인할 방법이 없어지므로 해제할 수 없다.
     """
@@ -540,7 +540,7 @@ class SocialLinkView(APIView):
         linked = SocialAccount.objects.filter(provider=provider, uid=profile.uid).first()
         if linked:
             return Response(
-                {"detail": f"이미 다른 찍고떠나 계정에 연결된 {label} 계정이에요."}, status=status.HTTP_409_CONFLICT
+                {"detail": f"이미 다른 ㅌㅌ 계정에 연결된 {label} 계정이에요."}, status=status.HTTP_409_CONFLICT
             )
         try:
             with transaction.atomic():
@@ -549,7 +549,7 @@ class SocialLinkView(APIView):
             # 연결 요청이 동시에 들어온 경우. 이 계정에 이미 연결됐으면 그대로 성공으로 본다.
             if not user.social_accounts.filter(provider=provider, uid=profile.uid).exists():
                 return Response(
-                    {"detail": f"이미 다른 찍고떠나 계정에 연결된 {label} 계정이에요."}, status=status.HTTP_409_CONFLICT
+                    {"detail": f"이미 다른 ㅌㅌ 계정에 연결된 {label} 계정이에요."}, status=status.HTTP_409_CONFLICT
                 )
         return Response(UserSerializer(user).data)
 

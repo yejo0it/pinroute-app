@@ -79,7 +79,7 @@ services:
       EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
       EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
       EMAIL_USE_TLS: ${EMAIL_USE_TLS:-1}
-      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-찍고떠나 <no-reply@pinroute.local>}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-ㅌㅌ <no-reply@pinroute.local>}
       # 인증 메일 속 링크가 가리키는 프론트 주소
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8002}
       # 로그인 만료 정책(일). 비활동: 마지막 사용자 활동 후 N일 / 절대: 로그인 후 N일

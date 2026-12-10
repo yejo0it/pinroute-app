@@ -416,7 +416,7 @@ class MyPageTests(PhoneVerificationMixin, APITestCase):
         token = self.email_token("New@Example.com")
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["new@example.com"])
-        self.assertEqual(mail.outbox[0].subject, "[찍고떠나]이메일 인증")
+        self.assertEqual(mail.outbox[0].subject, "[ㅌㅌ]이메일 인증")
         self.assertIn("안녕하세요. 여행자님.", mail.outbox[0].body)
         self.assertIn("등록하신 이메일 주소(new@example.com)", mail.outbox[0].body)
         self.assertIn("변경 이메일 인증하기", mail.outbox[0].alternatives[0][0])
@@ -579,7 +579,7 @@ class SocialLinkTests(APITestCase):
         with mock.patch.object(SocialAccount.objects, "filter", return_value=SocialAccount.objects.none()):
             response = self.link()
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
-        self.assertEqual(response.data, {"detail": "이미 다른 찍고떠나 계정에 연결된 카카오 계정이에요."})
+        self.assertEqual(response.data, {"detail": "이미 다른 ㅌㅌ 계정에 연결된 카카오 계정이에요."})
         self.assertFalse(self.user.social_accounts.exists())
 
     def test_cannot_link_account_of_other_user(self):
