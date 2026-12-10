@@ -60,7 +60,7 @@ def request_code(phone):
     PhoneVerification.objects.create(
         phone=phone, code_hash=_hash(phone, code), expires_at=timezone.now() + CODE_TTL
     )
-    _send_sms(phone, f"[PinRoute] 인증번호는 {code} 입니다.")
+    _send_sms(phone, f"[찍고떠나] 인증번호는 {code} 입니다.")
     return code if settings.DEBUG else None
 
 

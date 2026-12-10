@@ -136,7 +136,7 @@ export default function SignupPage() {
   };
 
   return (
-    <AuthLayout title="회원가입" description="이메일로 PinRoute를 시작해 보세요.">
+    <AuthLayout title="회원가입" description="이메일로 찍고떠나를 시작해 보세요.">
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <AuthField
           label="이메일"
