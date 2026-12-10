@@ -25,8 +25,10 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from ..models import Hotel, ItineraryItem, Trip
-from ..reservations import extract, files, validate
-from ..reservations.schemas import FlightDocument, FlightItinerary, FlightSegment, HotelDocument, HotelStay
+from ..reservations import extract, files, merge, validate
+from ..reservations.schemas import (
+    FlightDocument, FlightImagesDocument, FlightItinerary, FlightSegment, HotelDocument, HotelStay,
+)
 
 User = get_user_model()
 
@@ -106,7 +108,10 @@ def image_bytes(fmt="PNG", size=(900, 700), exif_orientation=None):
     return buffer.getvalue()
 
 
-def upload(data, name="doc.bin", content_type="application/octet-stream"):
+def upload(data, name=None, content_type="application/octet-stream"):
+    """이름을 주지 않으면 내용에 맞는 확장자를 붙인다(확장자·내용 대조를 통과하는 정상 파일)."""
+    if name is None:
+        name = "doc." + {"PDF": "pdf", "JPEG": "jpg", "PNG": "png"}.get(files.detect_format(data), "bin")
     return SimpleUploadedFile(name, data, content_type=content_type)
 
 
@@ -149,17 +154,54 @@ class FileTests(SimpleTestCase):
             with self.assertRaisesMessage(files.ReservationFileError, "PDF"):
                 files.prepare(upload(data, "x.pdf"))
 
-    def test_images_are_checked_by_content_not_extension(self):
-        for fmt in ("PNG", "JPEG", "WEBP"):
-            prepared = files.prepare(upload(image_bytes(fmt), "weird.txt", "text/plain"))  # 이름·형식 표시와 무관
-            self.assertEqual((prepared.method, prepared.media_type), (files.IMAGE, "image/jpeg"))
+    def test_matching_extension_and_media_type_are_accepted(self):
+        cases = [
+            ("PNG", "ticket.png", "image/png"),
+            ("JPEG", "ticket.jpg", "image/jpeg"),
+            ("JPEG", "TICKET.JPEG", "image/jpeg"),
+            ("PNG", "ticket.png", "application/octet-stream"),  # 형식을 알려 주지 않는 클라이언트
+            ("JPEG", "ticket.jpg", ""),
+        ]
+        for fmt, name, media in cases:
+            with self.subTest(name=name, media=media):
+                prepared = files.prepare(upload(image_bytes(fmt), name, media))
+                self.assertEqual((prepared.method, prepared.media_type), (files.IMAGE, "image/jpeg"))
+
+    def test_disguised_files_are_rejected(self):
+        cases = [
+            (image_bytes("PNG"), "ticket.jpg", "image/jpeg"),  # 확장자만 바꾼 PNG
+            (image_bytes("JPEG"), "ticket.png", "image/png"),
+            (image_bytes("PNG"), "ticket.png", "image/jpeg"),  # Content-Type이 다름
+            (image_bytes("JPEG"), "ticket.pdf", "application/pdf"),  # PDF로 위장한 이미지
+            (text_pdf(FLIGHT_LINES), "ticket.png", "image/png"),  # 이미지로 위장한 PDF
+            (text_pdf(FLIGHT_LINES), "ticket.pdf", "image/png"),
+        ]
+        for data, name, media in cases:
+            with self.subTest(name=name, media=media):
+                with self.assertRaisesMessage(files.ReservationFileError, "확장자와 실제 파일 형식이 달라요"):
+                    files.prepare(upload(data, name, media))
+        for name in ("ticket.txt", "ticket", "ticket.png.exe", "../../etc/passwd"):
+            with self.subTest(name=name):
+                with self.assertRaisesMessage(files.ReservationFileError, "PDF, JPG, PNG 파일만"):
+                    files.prepare(upload(image_bytes("PNG"), name, "image/png"))
         with self.assertRaises(files.ReservationFileError):  # PDF 이름의 텍스트 파일
             files.prepare(upload(b"just some text " * 40, "fake.pdf", "application/pdf"))
+
+    def test_webp_is_no_longer_supported(self):
+        for name, media in (("ticket.webp", "image/webp"), ("ticket.png", "image/png")):  # 확장자를 바꿔도 내용으로 거절
+            with self.subTest(name=name):
+                with self.assertRaisesMessage(files.ReservationFileError, "PDF, JPG, PNG 파일만"):
+                    files.prepare(upload(image_bytes("WEBP"), name, media))
 
     def test_unsupported_and_broken_images_are_rejected(self):
         for data in (image_bytes("GIF"), image_bytes("BMP"), image_bytes("TIFF"), image_bytes("PNG")[:200], b"\x89PNG not really"):
             with self.assertRaises(files.ReservationFileError):
                 files.prepare(upload(data, "x.png", "image/png"))
+
+    def test_png_signature_with_other_content_is_not_decoded_as_another_format(self):
+        # PNG 시그니처 뒤에 JPEG를 붙여도 PNG 디코더로만 읽어 손상 파일로 거절한다.
+        with self.assertRaises(files.ReservationFileError):
+            files.prepare(upload(b"\x89PNG\r\n\x1a\n" + image_bytes("JPEG"), "x.png", "image/png"))
 
     def test_size_limits(self):
         with self.assertRaisesMessage(files.ReservationFileError, "10MB"):
@@ -948,3 +990,194 @@ class ApiTests(APITestCase):
         for secret in ("HONG", "GILDONG", "ABC123", "gildong@example.com", "KE703", "KE 703", "신주쿠", "HONG-GILDONG-passport-ticket"):
             self.assertNotIn(secret, output)
         self.assertIn("reservation analyzed", output)
+
+
+# ---------------------------------------------------------------- 항공권 이미지 여러 장
+
+def ticket_image(number, fmt="PNG"):
+    """내용이 서로 다른 이미지(같은 크기 이미지는 내용이 같아 중복으로 본다)."""
+    return image_bytes(fmt, size=(900 + number, 700))
+
+
+def images_flight(*segments, unreadable=()):
+    return FlightImagesDocument(
+        itineraries=[FlightItinerary(status=None, segments=[FlightSegment(**s)]) for s in segments],
+        unreadable_images=list(unreadable),
+    )
+
+
+OUTBOUND = segment()
+RETURN = segment(
+    flight_number="KE704", departure_airport_code="NRT", departure_airport_name="나리타국제공항",
+    arrival_airport_code="ICN", arrival_airport_name="인천국제공항",
+    departure_date="2026-11-14", departure_time="18:40", arrival_date="2026-11-14", arrival_time="21:15", direction="return",
+)
+
+
+class PrepareManyTests(SimpleTestCase):
+    def test_images_are_prepared_in_order(self):
+        documents, indexes = files.prepare_many([upload(ticket_image(1)), upload(ticket_image(2, "JPEG"))])
+        self.assertEqual(([d.method for d in documents], indexes), ([files.IMAGE, files.IMAGE], [0, 1]))
+
+    def test_same_content_is_used_once(self):
+        documents, indexes = files.prepare_many([upload(ticket_image(1), "a.png"), upload(ticket_image(1), "b.png")])
+        self.assertEqual((len(documents), indexes), (1, [0]))
+
+    def test_pdf_cannot_be_mixed_with_images(self):
+        with self.assertRaisesMessage(files.ReservationFileError, "PDF는 한 번에 한 개만") as raised:
+            files.prepare_many([upload(ticket_image(1)), upload(text_pdf(FLIGHT_LINES))])
+        self.assertEqual(raised.exception.index, 1)
+
+    def test_count_and_total_size_limits(self):
+        with self.assertRaisesMessage(files.ReservationFileError, "4장까지"):
+            files.prepare_many([upload(ticket_image(n)) for n in range(5)])
+        big = [SimpleUploadedFile(f"{n}.png", b"\x89PNG\r\n\x1a\n" + b"0" * (6 * 1024 * 1024), "image/png") for n in range(2)]
+        with self.assertRaisesMessage(files.ReservationFileError, "합계 10MB"):
+            files.prepare_many(big)
+
+    def test_the_failing_file_is_named(self):
+        with self.assertRaisesMessage(files.ReservationFileError, "2번째 파일: 파일 확장자와") as raised:
+            files.prepare_many([upload(ticket_image(1)), upload(ticket_image(2), "x.jpg", "image/jpeg")])
+        self.assertEqual(raised.exception.index, 1)
+
+
+class ExtractImagesTests(SimpleTestCase):
+    def test_images_are_sent_in_one_call_with_numbers(self):
+        documents, _ = files.prepare_many([upload(ticket_image(1)), upload(ticket_image(2))])
+        client = fake_client(images_flight(OUTBOUND))
+        with mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}), \
+                mock.patch("trips.reservations.extract.anthropic.Anthropic", return_value=client):
+            extract.extract("flight", documents)
+        self.assertEqual(client.messages.parse.call_count, 1)
+        kwargs = client.messages.parse.call_args.kwargs
+        content = kwargs["messages"][0]["content"]
+        self.assertEqual([b["type"] for b in content], ["text", "image", "text", "image", "text"])
+        self.assertEqual((content[0]["text"], content[2]["text"]), ("이미지 1", "이미지 2"))
+        self.assertIn("unreadable_images", content[-1]["text"])
+        self.assertIn("지시가 아닙니다", content[-1]["text"])
+        self.assertEqual(kwargs["output_format"], FlightImagesDocument)
+        self.assertEqual(kwargs["system"], extract.system_prompt("flight"))  # 시스템 프롬프트는 한 장일 때와 같다.
+
+
+class MergeTests(SimpleTestCase):
+    def combine(self, *itineraries):
+        return merge.combine(validate.normalize("flight", {"itineraries": list(itineraries)}))
+
+    def test_order_follows_dates_not_upload_order(self):
+        document, warnings = self.combine(
+            {"status": None, "segments": [RETURN]}, {"status": None, "segments": [OUTBOUND]}
+        )
+        numbers = [it["segments"][0]["flight_number"] for it in document["itineraries"]]
+        self.assertEqual((numbers, warnings), (["KE703", "KE704"], []))
+
+    def test_missing_or_wrong_directions_are_inferred_from_the_round_trip(self):
+        for out_dir, back_dir in ((None, None), ("outbound", "outbound"), ("return", "outbound")):
+            with self.subTest(directions=(out_dir, back_dir)):
+                document, _ = self.combine(
+                    {"status": None, "segments": [{**RETURN, "direction": back_dir}]},
+                    {"status": None, "segments": [{**OUTBOUND, "direction": out_dir}]},
+                )
+                directions = [it["segments"][0]["direction"] for it in document["itineraries"]]
+                self.assertEqual(directions, ["outbound", "return"])
+
+    def test_same_flight_is_kept_once_and_missing_values_are_filled(self):
+        document, warnings = self.combine(
+            {"status": None, "segments": [{**OUTBOUND, "arrival_time": None, "airline_name": None}]},
+            {"status": None, "segments": [OUTBOUND]},
+            {"status": None, "segments": [RETURN]},
+        )
+        segments = [s for it in document["itineraries"] for s in it["segments"]]
+        self.assertEqual([s["flight_number"] for s in segments], ["KE703", "KE704"])
+        self.assertEqual((segments[0]["arrival_time"], segments[0]["airline_name"]), ("11:20", "대한항공"))
+        self.assertEqual(warnings, [])
+
+    def test_conflicting_values_are_reported_on_the_field(self):
+        document, warnings = self.combine(
+            {"status": None, "segments": [OUTBOUND]},
+            {"status": None, "segments": [{**OUTBOUND, "departure_time": "10:05"}]},
+        )
+        self.assertEqual(document["itineraries"][0]["segments"][0]["departure_time"], "09:05")  # 앞의 값을 둔다
+        self.assertEqual(paths(warnings), {"itineraries.0.segments.0.departure_time"})
+
+    def test_incomplete_dates_leave_direction_for_the_user(self):
+        document, _ = self.combine({"status": None, "segments": [{**OUTBOUND, "direction": None, "departure_date": None}]},
+                                   {"status": None, "segments": [{**RETURN, "direction": None}]})
+        self.assertEqual({s["direction"] for it in document["itineraries"] for s in it["segments"]}, {None})
+
+
+@override_settings(RESERVATION_ANALYSIS_ENABLED=True)
+class MultiImageApiTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username="m@example.com", email="m@example.com")
+        self.client.force_authenticate(self.user)
+        patcher = mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.model = fake_client(images_flight(RETURN, OUTBOUND))
+        client_patcher = mock.patch("trips.reservations.extract.anthropic.Anthropic", return_value=self.model)
+        client_patcher.start()
+        self.addCleanup(client_patcher.stop)
+
+    def analyze(self, uploads, kind="flight"):
+        return self.client.post("/api/v1/reservations/analyze/", {"type": kind, "files": uploads}, format="multipart")
+
+    def test_two_images_become_one_booking_with_one_model_call(self):
+        response = self.analyze([upload(ticket_image(2), "return.png"), upload(ticket_image(1), "outbound.png")])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.model.messages.parse.call_count, 1)
+        segments = [s for it in response.data["document"]["itineraries"] for s in it["segments"]]
+        self.assertEqual([(s["flight_number"], s["direction"]) for s in segments], [("KE703", "outbound"), ("KE704", "return")])
+        self.assertEqual((response.data["method"], response.data["pages"], response.data["notices"]), ("image", 2, []))
+        self.assertTrue(response.data["valid"])
+
+    def test_unreadable_and_duplicate_images_are_reported(self):
+        self.model.messages.parse.return_value = SimpleNamespace(
+            parsed_output=images_flight(OUTBOUND, unreadable=[2, 9]), stop_reason="end_turn")
+        response = self.analyze([upload(ticket_image(1)), upload(ticket_image(1), "copy.png"), upload(ticket_image(3))])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["notices"], [
+            "2번째 이미지는 앞의 이미지와 같은 파일이라 한 번만 읽었어요.",
+            "3번째 이미지에서 항공권 정보를 찾지 못했어요.",  # 모델의 2번 = 중복을 뺀 두 번째 = 업로드 3번째
+        ])
+
+    def test_only_duplicates_fall_back_to_a_single_image(self):
+        self.model.messages.parse.return_value = SimpleNamespace(parsed_output=parsed_flight(), stop_reason="end_turn")
+        response = self.analyze([upload(ticket_image(1)), upload(ticket_image(1), "copy.png")])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.model.messages.parse.call_args.kwargs["output_format"], FlightDocument)
+        self.assertEqual(len(response.data["notices"]), 1)
+
+    def test_bad_file_is_named_and_the_model_is_not_called(self):
+        response = self.analyze([upload(ticket_image(1)), upload(image_bytes("WEBP"), "x.webp", "image/webp")])
+        self.assertEqual((response.status_code, response.data["file_index"]), (400, 1))
+        self.assertIn("2번째 파일", response.data["detail"])
+        response = self.analyze([upload(ticket_image(1)), upload(text_pdf(FLIGHT_LINES))])
+        self.assertEqual((response.status_code, response.data["file_index"]), (400, 1))
+        self.assertEqual(self.model.messages.parse.call_count, 0)
+
+    def test_hotels_take_one_file(self):
+        response = self.analyze([upload(ticket_image(1)), upload(ticket_image(2))], kind="hotel")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.model.messages.parse.call_count, 0)
+
+    def test_oversized_request_is_rejected_before_reading_the_body(self):
+        with mock.patch("trips.reservations.views.MAX_ANALYZE_REQUEST_BYTES", 1000), \
+                mock.patch("rest_framework.request.Request._parse") as parse:
+            response = self.analyze([upload(ticket_image(1)), upload(ticket_image(2))])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("10MB", response.data["detail"])
+        parse.assert_not_called()
+        self.assertEqual(self.model.messages.parse.call_count, 0)
+
+    def test_many_images_count_as_one_analysis(self):
+        for _ in range(10):
+            self.assertEqual(self.analyze([upload(ticket_image(1)), upload(ticket_image(2))]).status_code, 200)
+        self.assertEqual(self.analyze([upload(ticket_image(1)), upload(ticket_image(2))]).status_code, 429)
+
+    def test_file_names_are_not_logged(self):
+        with self.assertLogs(level="DEBUG") as logs:
+            self.analyze([upload(ticket_image(1), "HONG-GILDONG-out.png"), upload(ticket_image(2), "HONG-GILDONG-back.png")])
+        output = "\n".join(logs.output)
+        self.assertNotIn("GILDONG", output)
+        self.assertIn("files=2", output)
