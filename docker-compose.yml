@@ -70,6 +70,8 @@ services:
       ROUTES_CITIES: ${ROUTES_CITIES:-}
       # 일본 역 이름 한국어 표기 데이터 사용 여부(0이면 원어)
       STATION_NAMES_ENABLED: ${STATION_NAMES_ENABLED:-1}
+      # 한국어로 바꾸지 못한 역·노선 이름을 backend/logs/untranslated_names.jsonl에 모은다(사전 보완용). 0이면 끈다.
+      UNTRANSLATED_LOG_ENABLED: ${UNTRANSLATED_LOG_ENABLED:-1}
       ROUTES_MAX_ELEMENTS_PER_PROPOSAL: ${ROUTES_MAX_ELEMENTS_PER_PROPOSAL:-300}
       ROUTES_USER_DAILY_ELEMENTS: ${ROUTES_USER_DAILY_ELEMENTS:-600}
       ROUTES_DAILY_ELEMENTS: ${ROUTES_DAILY_ELEMENTS:-3000}
