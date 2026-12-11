@@ -6,14 +6,14 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from trips import ai_planner
 from trips.models import Trip
 
-from . import search, wikivoyage
+from . import embeddings, search, wikivoyage
 from .models import EMBEDDING_DIMENSIONS, GuideChunk, GuideDocument
 
 User = get_user_model()
@@ -139,3 +139,74 @@ class ProposeWithSourcesTests(APITestCase):
         context = ai_planner.reference_context([hit])
         self.assertNotIn("reference_docs", context)
         self.assertNotIn("current_trip", context)
+
+
+class _Encoding:
+    def __init__(self, ids, mask):
+        self.ids, self.attention_mask = ids, mask
+
+
+class _Tokenizer:
+    """두 문장을 같은 길이로 맞춘 결과: 두 번째 문장은 마지막 두 칸이 패딩이다."""
+
+    def encode_batch(self, texts):
+        return [_Encoding([5, 6, 7, 8], [1, 1, 1, 1]), _Encoding([5, 6, 1, 1], [1, 1, 0, 0])][: len(texts)]
+
+
+class _Session:
+    def __init__(self, input_names):
+        self.input_names, self.feeds = input_names, None
+
+    def run(self, outputs, feeds):
+        import numpy as np
+
+        self.feeds = feeds
+        hidden = np.array(
+            [
+                [[1.0, 0.0], [3.0, 0.0], [0.0, 4.0], [0.0, 4.0]],
+                [[0.0, 3.0], [4.0, 3.0], [100.0, 100.0], [100.0, 100.0]],  # 패딩 칸의 값은 결과에 섞이면 안 된다
+            ],
+            dtype=np.float32,
+        )
+        return [hidden[: len(feeds["input_ids"])]]
+
+
+class EmbeddingEncodeTests(SimpleTestCase):
+    """ONNX 출력에서 sentence-transformers와 같은 방식(풀링 → 정규화)으로 벡터를 만드는지 (모델은 내려받지 않는다)."""
+
+    def runtime(self, input_names=("input_ids", "attention_mask")):
+        session = _Session(input_names)
+        return embeddings._Runtime(session, _Tokenizer(), input_names), session
+
+    def test_mean_pooling_ignores_padding_and_normalizes(self):
+        runtime, _ = self.runtime()
+        first, second = embeddings._encode(runtime, ["a", "b"], "mean")
+        # 첫 문장 평균 (1, 2) → (0.447, 0.894), 둘째 문장은 패딩을 뺀 평균 (2, 3) → (0.555, 0.832)
+        self.assertAlmostEqual(first[0], 1 / 5**0.5, places=5)
+        self.assertAlmostEqual(first[1], 2 / 5**0.5, places=5)
+        self.assertAlmostEqual(second[0], 2 / 13**0.5, places=5)
+        self.assertAlmostEqual(second[1], 3 / 13**0.5, places=5)
+
+    def test_cls_pooling_uses_first_token(self):
+        runtime, _ = self.runtime()
+        first, second = embeddings._encode(runtime, ["a", "b"], "cls")
+        self.assertEqual([round(v, 5) for v in first], [1.0, 0.0])
+        self.assertEqual([round(v, 5) for v in second], [0.0, 1.0])
+
+    def test_token_type_ids_only_when_model_takes_them(self):
+        runtime, session = self.runtime()
+        embeddings._encode(runtime, ["a"], "mean")
+        self.assertEqual(set(session.feeds), {"input_ids", "attention_mask"})
+        runtime, session = self.runtime(("input_ids", "attention_mask", "token_type_ids"))
+        embeddings._encode(runtime, ["a"], "mean")
+        self.assertEqual(session.feeds["token_type_ids"].tolist(), [[0, 0, 0, 0]])
+
+    def test_query_and_passages_get_model_prefixes(self):
+        model = embeddings.MODELS["intfloat/multilingual-e5-small"]
+        runtime, _ = self.runtime()
+        with mock.patch.object(embeddings, "_load", return_value=runtime), \
+                mock.patch.object(embeddings, "_encode", wraps=embeddings._encode) as encode:
+            self.assertEqual(len(embeddings.embed_query("도쿄 맛집", model=model)), 2)
+            embeddings.embed_passages(["Tokyo"], model=model)
+        self.assertEqual(encode.call_args_list[0].args[1], ["query: 도쿄 맛집"])
+        self.assertEqual(encode.call_args_list[1].args[1], ["passage: Tokyo"])

@@ -10,8 +10,10 @@ pydantic>=2
 Pillow>=10
 # 예약 확인서 PDF 쪽수 검증·텍스트 추출
 pypdf>=6.21.4
-# 여행 정보 검색(RAG): pgvector 연동, 다국어 문장 임베딩(CPU 전용 torch)
---extra-index-url https://download.pytorch.org/whl/cpu
+# 여행 정보 검색(RAG): pgvector 연동, 다국어 문장 임베딩(ONNX Runtime, CPU)
+# 모델·토크나이저는 HuggingFace 저장소의 ONNX 파일을 처음 쓸 때 내려받는다(guides/embeddings.py).
 pgvector>=0.3
-torch>=2.4
-sentence-transformers>=3
+numpy>=1.26
+onnxruntime>=1.20
+tokenizers>=0.20
+huggingface_hub>=0.25
