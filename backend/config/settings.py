@@ -90,6 +90,8 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+# 운영에서 collectstatic이 관리자 페이지 정적 파일을 모으는 곳(웹 서버가 /static/으로 서빙한다). 개발 서버는 쓰지 않는다.
+STATIC_ROOT = Path(os.environ.get("STATIC_ROOT", BASE_DIR / "staticfiles"))
 # 업로드 파일(프로필 사진). 개발 서버(DEBUG)는 Django가 직접 서빙하고, 운영은 웹 서버·스토리지에서 서빙한다.
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"

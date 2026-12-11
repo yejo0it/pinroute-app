@@ -132,9 +132,27 @@ docker compose logs backend | grep '"event":"ai_request"'       # AI 요청 사�
   - 개발용 메일 출력: `EMAIL_HOST`가 비어 있으면 이메일 변경 인증 메일 전문(받는 사람 이메일, 인증 링크 토큰 포함)이 백엔드 로그에 그대로 찍힙니다. 개발에서만 쓰고, 운영은 `EMAIL_HOST`가 없으면 메일을 보내지 않습니다(503).
   - 관리 명령(`python manage.py ...`)의 터미널 출력
 - **운영 배포 시 주의**
-  - `DJANGO_DEBUG=0`으로 실행합니다. `docker-compose.yml`의 기본값은 개발용 `1`이며, `DEBUG=1`이면 오류 화면에 요청 정보가 보이고 개발용 출력이 켜집니다.
-  - 기본 실행 명령은 개발 서버(runserver)입니다. 운영에서 다른 WSGI 서버를 쓰면 그 서버의 접근 로그(요청 URL·쿼리)는 위의 가림이 적용되지 않으므로 따로 설정해야 합니다.
+  - 운영은 `docker-compose.prod.yml`로 실행합니다(아래 "운영 환경 실행"). `DJANGO_DEBUG`는 `0`으로 고정됩니다. `docker-compose.yml`의 기본값은 개발용 `1`이며, `DEBUG=1`이면 오류 화면에 요청 정보가 보이고 개발용 출력이 켜집니다.
+  - 운영 백엔드는 gunicorn으로 실행하고 gunicorn 접근 로그는 끕니다. 요청 기록은 웹(nginx)이 쿼리 문자열 없이 남기고 초대 링크 토큰 경로를 `***`로 가립니다(`frontend/nginx.conf`).
 - 컨테이너 로그는 서비스마다 10MB 파일 3개까지 보존합니다(`docker-compose.yml`의 `x-logging`). 바꾼 설정은 `docker compose up -d`로 컨테이너를 다시 만들어야 반영됩니다.
+
+### 운영 환경 실행
+
+운영은 개발용 `docker-compose.yml`과 별도인 `docker-compose.prod.yml` 하나로 실행합니다. Vite·Django 개발 서버와 코드 볼륨 마운트를 쓰지 않고, nginx(`web`)가 빌드한 프런트·프로필 사진·관리자 정적 파일을 서빙하며 `/api`·`/admin`을 gunicorn(`backend`)으로 넘깁니다. DB와 백엔드는 외부 포트를 열지 않습니다.
+
+```bash
+cp .env.example .env.prod      # [운영 필수] 항목을 운영용 값으로 채우기 (개발 값 복사 금지)
+P="docker compose --env-file .env.prod -f docker-compose.prod.yml"
+
+$P config --quiet                                              # 필수 값 확인(비어 있으면 여기서 멈춤)
+$P build                                                       # 이미지 빌드(프런트 타입 검사 포함)
+$P run --rm backend python manage.py migrate --noinput && $P up -d   # 마이그레이션이 실패하면 배포를 멈춘다
+```
+
+- 마이그레이션은 컨테이너 시작 때 자동으로 실행하지 않습니다(`AUTO_MIGRATE=0`). 마이그레이션 파일은 개발 환경에서 만들고 검증해 Git으로 관리합니다.
+- 적용 전 확인: `$P run --rm backend python manage.py showmigrations` / 미적용 확인: `$P run --rm backend python manage.py migrate --check`
+- 로그: `$P logs -f --tail 100 backend web`
+- 개발 환경과 프로젝트 이름(`pinroute-prod`)·컨테이너·볼륨이 분리되어 있습니다. `$P down -v`는 운영 데이터까지 삭제하니 쓰지 마세요.
 
 ## Notes
 

@@ -2,7 +2,10 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+# 환경 변수 파일(.env, .env.prod 등)에는 실제 인증 정보가 들어가므로 추적하지 않는다. 예시 파일만 관리한다.
 .env
+.env.*
+!.env.example
 db.sqlite3
 node_modules/
 dist/
@@ -21,6 +24,8 @@ vite.config.*.timestamp-*
 # 업로드 파일 (프로필 사진)
 backend/media/
 backend/private_media/
+# 운영 collectstatic 결과(관리자 페이지 정적 파일)
+backend/staticfiles/
 
 # 한국어로 바꾸지 못한 역·노선 이름 로그 (trips/untranslated.py)
 backend/logs/

@@ -1,0 +1,33 @@
+# 운영용 프런트엔드 이미지(docker-compose.prod.yml). 개발은 Dockerfile(Vite 개발 서버)을 쓴다.
+# 1단계에서 정적 파일을 빌드하고, 2단계 nginx가 빌드 결과·업로드 사진·관리자 정적 파일을 서빙하며 API는 백엔드로 넘긴다.
+
+FROM node:20-alpine AS build
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY . .
+
+# VITE_* 값은 빌드할 때 번들에 들어간다(브라우저에 그대로 보이는 공개 값만 넣는다).
+ARG VITE_API_URL
+ARG VITE_KAKAO_REST_API_KEY
+ARG VITE_NAVER_CLIENT_ID
+ARG VITE_KAKAO_JS_KEY
+ARG VITE_GOOGLE_MAPS_API_KEY
+ENV VITE_API_URL=$VITE_API_URL \
+    VITE_KAKAO_REST_API_KEY=$VITE_KAKAO_REST_API_KEY \
+    VITE_NAVER_CLIENT_ID=$VITE_NAVER_CLIENT_ID \
+    VITE_KAKAO_JS_KEY=$VITE_KAKAO_JS_KEY \
+    VITE_GOOGLE_MAPS_API_KEY=$VITE_GOOGLE_MAPS_API_KEY
+
+# 타입 검사가 실패하면 이미지를 만들지 않는다(package.json의 build 스크립트).
+RUN npm run build
+
+FROM nginx:1.27-alpine
+
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+
+EXPOSE 80
