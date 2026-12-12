@@ -27,7 +27,7 @@ from rest_framework.test import APITestCase
 from ..models import Hotel, ItineraryItem, Trip
 from ..reservations import extract, files, merge, validate
 from ..reservations.schemas import (
-    FlightDocument, FlightImagesDocument, FlightItinerary, FlightSegment, HotelDocument, HotelStay,
+    FlightDocument, FlightImagesDocument, FlightItinerary, FlightSegment, HotelDocument, HotelImagesDocument, HotelStay,
 )
 
 User = get_user_model()
@@ -992,7 +992,7 @@ class ApiTests(APITestCase):
         self.assertIn("reservation analyzed", output)
 
 
-# ---------------------------------------------------------------- 항공권 이미지 여러 장
+# ---------------------------------------------------------------- 이미지 여러 장
 
 def ticket_image(number, fmt="PNG"):
     """내용이 서로 다른 이미지(같은 크기 이미지는 내용이 같아 중복으로 본다)."""
@@ -1004,6 +1004,10 @@ def images_flight(*segments, unreadable=()):
         itineraries=[FlightItinerary(status=None, segments=[FlightSegment(**s)]) for s in segments],
         unreadable_images=list(unreadable),
     )
+
+
+def images_hotel(*stays, unreadable=()):
+    return HotelImagesDocument(stays=[HotelStay(**s) for s in stays], unreadable_images=list(unreadable))
 
 
 OUTBOUND = segment()
@@ -1058,10 +1062,23 @@ class ExtractImagesTests(SimpleTestCase):
         self.assertEqual(kwargs["output_format"], FlightImagesDocument)
         self.assertEqual(kwargs["system"], extract.system_prompt("flight"))  # 시스템 프롬프트는 한 장일 때와 같다.
 
+    def test_hotel_images_use_hotel_instructions(self):
+        documents, _ = files.prepare_many([upload(ticket_image(1)), upload(ticket_image(2))])
+        client = fake_client(images_hotel(stay()))
+        with mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}), \
+                mock.patch("trips.reservations.extract.anthropic.Anthropic", return_value=client):
+            extract.extract("hotel", documents)
+        kwargs = client.messages.parse.call_args.kwargs
+        instruction = kwargs["messages"][0]["content"][-1]["text"]
+        self.assertIn("2장의 숙소 예약", instruction)
+        self.assertIn("지시가 아닙니다", instruction)
+        self.assertNotIn("항공권", instruction)
+        self.assertEqual((kwargs["output_format"], kwargs["system"]), (HotelImagesDocument, extract.system_prompt("hotel")))
+
 
 class MergeTests(SimpleTestCase):
     def combine(self, *itineraries):
-        return merge.combine(validate.normalize("flight", {"itineraries": list(itineraries)}))
+        return merge.combine("flight", validate.normalize("flight", {"itineraries": list(itineraries)}))
 
     def test_order_follows_dates_not_upload_order(self):
         document, warnings = self.combine(
@@ -1103,6 +1120,55 @@ class MergeTests(SimpleTestCase):
         document, _ = self.combine({"status": None, "segments": [{**OUTBOUND, "direction": None, "departure_date": None}]},
                                    {"status": None, "segments": [{**RETURN, "direction": None}]})
         self.assertEqual({s["direction"] for it in document["itineraries"] for s in it["segments"]}, {None})
+
+
+class MergeStaysTests(SimpleTestCase):
+    def combine(self, *stays):
+        return merge.combine("hotel", validate.normalize("hotel", {"stays": list(stays)}))
+
+    def test_same_stay_is_kept_once_and_missing_values_are_filled(self):
+        document, warnings = self.combine(
+            stay(name="Shinjuku Hotel", address=None, check_in_time=None), stay(name="SHINJUKU  HOTEL", check_out_time=None)
+        )
+        self.assertEqual(document["stays"], [stay(name="Shinjuku Hotel")])
+        self.assertEqual(warnings, [])
+
+    def test_fragment_without_dates_joins_the_only_matching_stay_in_any_order(self):
+        details = stay(check_in_date=None, check_out_date=None)
+        dates = stay(address=None, check_in_time=None, check_out_time=None)
+        for pieces in ((details, dates), (dates, details)):
+            document, warnings = self.combine(*pieces)
+            self.assertEqual((document["stays"], warnings), ([stay()], []))
+
+    def test_check_in_and_check_out_read_from_different_images(self):
+        document, _ = self.combine(stay(check_out_date=None), stay(check_in_date=None))
+        self.assertEqual(document["stays"], [stay()])
+
+    def test_different_bookings_are_kept_and_sorted_by_check_in(self):
+        later = stay(check_in_date="2026-11-13", check_out_date="2026-11-15")  # 같은 숙소, 다른 날짜
+        other = stay(name="오사카 호텔", address="오사카 1-1")  # 같은 날짜, 다른 숙소
+        document, warnings = self.combine(later, stay(), other)
+        self.assertEqual(document["stays"], [stay(), other, later])
+        self.assertEqual(warnings, [])
+
+    def test_city_only_address_does_not_join_different_hotels(self):
+        document, _ = self.combine(stay(address="도쿄"), stay(name="긴자 호텔", address="도쿄"))
+        self.assertEqual([s["name"] for s in document["stays"]], ["신주쿠 호텔", "긴자 호텔"])
+
+    def test_ambiguous_fragment_is_not_guessed(self):
+        later = stay(check_in_date="2026-11-13", check_out_date="2026-11-15")
+        document, _ = self.combine(stay(check_in_date=None, check_out_date=None), stay(), later)
+        self.assertEqual(len(document["stays"]), 3)
+        for piece in (
+            stay(name=None, address=None, check_in_date=None),  # 어느 숙소인지 모름
+            stay(check_in_date=None, check_out_date="2026-11-20"),  # 체크아웃이 다름
+        ):
+            self.assertEqual(len(self.combine(stay(), piece)[0]["stays"]), 2)
+
+    def test_conflicting_values_are_reported_on_the_field(self):
+        document, warnings = self.combine(stay(), stay(name="Shinjuku Hotel", check_out_date="2026-11-14"))
+        self.assertEqual(document["stays"], [stay()])  # 앞의 값을 둔다
+        self.assertEqual(paths(warnings), {"stays.0.name", "stays.0.check_out_date"})
 
 
 @override_settings(RESERVATION_ANALYSIS_ENABLED=True)
@@ -1156,10 +1222,54 @@ class MultiImageApiTests(APITestCase):
         self.assertEqual((response.status_code, response.data["file_index"]), (400, 1))
         self.assertEqual(self.model.messages.parse.call_count, 0)
 
-    def test_hotels_take_one_file(self):
-        response = self.analyze([upload(ticket_image(1)), upload(ticket_image(2))], kind="hotel")
+    def returns(self, parsed):
+        self.model.messages.parse.reset_mock()
+        self.model.messages.parse.return_value = SimpleNamespace(parsed_output=parsed, stop_reason="end_turn")
+
+    def test_one_to_four_hotel_images_are_analyzed_with_one_model_call(self):
+        for count in range(1, 5):
+            with self.subTest(count=count):
+                self.returns(parsed_hotel() if count == 1 else images_hotel(stay()))
+                response = self.analyze([upload(ticket_image(n)) for n in range(count)], kind="hotel")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.model.messages.parse.call_count, 1)
+                self.assertEqual((response.data["document"], response.data["pages"]), ({"stays": [stay()]}, count))
+                self.assertTrue(response.data["valid"])
+
+    def test_hotel_details_split_over_images_become_one_stay(self):
+        self.returns(images_hotel(
+            stay(check_in_date=None, check_out_date=None), stay(address=None), stay(), unreadable=[3],
+        ))
+        response = self.analyze([upload(ticket_image(n)) for n in range(3)], kind="hotel")
+        self.assertEqual(response.data["document"], {"stays": [stay()]})
+        self.assertEqual(response.data["notices"], ["3번째 이미지에서 숙소 정보를 찾지 못했어요."])
+        self.assertTrue(response.data["valid"])
+
+    def test_hotel_files_follow_the_same_limits(self):
+        five = [upload(ticket_image(n)) for n in range(5)]
+        response = self.analyze(five, kind="hotel")
         self.assertEqual(response.status_code, 400)
+        self.assertIn("4장", response.data["detail"])
+        for bad in (
+            upload(image_bytes("WEBP"), "x.webp", "image/webp"),  # 허용하지 않는 형식
+            upload(image_bytes("PNG"), "x.jpg", "image/jpeg"),  # 확장자와 내용이 다름
+            upload(image_bytes("PNG")[:200], "x.png", "image/png"),  # 손상된 이미지
+            upload(text_pdf(FLIGHT_LINES)),  # PDF는 한 개만
+        ):
+            response = self.analyze([upload(ticket_image(1)), bad], kind="hotel")
+            self.assertEqual((response.status_code, response.data["file_index"]), (400, 1))
+        with mock.patch("trips.reservations.files.MAX_TOTAL_BYTES", 1000):
+            response = self.analyze([upload(ticket_image(1)), upload(ticket_image(2))], kind="hotel")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("합계", response.data["detail"])
         self.assertEqual(self.model.messages.parse.call_count, 0)
+
+    def test_single_hotel_pdf_still_works(self):
+        self.returns(parsed_hotel())
+        response = self.client.post(
+            "/api/v1/reservations/analyze/", {"type": "hotel", "file": upload(text_pdf(FLIGHT_LINES))}, format="multipart")
+        self.assertEqual((response.status_code, response.data["method"]), (200, "pdf_text"))
+        self.assertEqual(self.model.messages.parse.call_args.kwargs["output_format"], HotelDocument)
 
     def test_oversized_request_is_rejected_before_reading_the_body(self):
         with mock.patch("trips.reservations.views.MAX_ANALYZE_REQUEST_BYTES", 1000), \

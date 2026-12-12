@@ -308,7 +308,7 @@ export const getPlacePhoto = (placeId: string) =>
 
 /**
  * 예약 확인서(PDF·이미지) 분석. 저장하지 않고 추출·검증한 예약 정보만 돌려준다. signal로 취소할 수 있다.
- * 항공권 이미지 여러 장은 배열로 넘기면 한 번에 분석한다(서버가 하나의 예약 정보로 합친다).
+ * 이미지 여러 장은 배열로 넘기면 한 번에 분석한다(서버가 하나의 예약 정보로 합친다).
  */
 export const analyzeReservation = (kind: ReservationKind, file: File | File[], signal?: AbortSignal) => {
   const form = new FormData();

@@ -1,7 +1,7 @@
 """
 예약 확인서 분석 API (1단계).
 
-- POST /api/v1/reservations/analyze/   multipart(file 또는 항공권 이미지 files 여러 장, type=flight|hotel)
+- POST /api/v1/reservations/analyze/   multipart(file 또는 이미지 files 여러 장, type=flight|hotel)
                                        -> 추출·정규화·검증한 예약 정보 + notices(읽지 못한·중복된 이미지 안내)
 - POST /api/v1/reservations/validate/  사용자가 고친 예약 정보를 같은 방식으로 검증(모델 호출 없음)
 둘 다 검증된 '예약 정보 객체'를 같은 모양({kind, document, valid, errors, warnings})으로 돌려준다.
@@ -24,7 +24,7 @@ from rest_framework.views import APIView
 from . import extract, files, merge, validate
 from . import trips as reservation_trips
 from . import attach
-from .schemas import FLIGHT, KINDS
+from .schemas import KIND_LABELS, KINDS
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +91,8 @@ MAX_ANALYZE_REQUEST_BYTES = files.MAX_TOTAL_BYTES + 1024 * 1024
 
 class AnalyzeView(ReservationView):
     """
-    `file` 한 개(PDF·JPG·PNG) 또는 항공권 이미지 `files` 여러 장(JPG·PNG, 최대 4장·합계 10MB)을 받는다.
-    여러 장은 모델을 한 번만 부르고 같은 항공편을 하나로 합친 뒤, 읽지 못한·중복된 이미지를 notices로 알려 준다.
+    `file` 한 개(PDF·JPG·PNG) 또는 이미지 `files` 여러 장(JPG·PNG, 최대 4장·합계 10MB)을 받는다.
+    여러 장은 모델을 한 번만 부르고 같은 항공편·숙소 예약을 하나로 합친 뒤, 읽지 못한·중복된 이미지를 notices로 알려 준다.
     """
 
     parser_classes = [MultiPartParser]
@@ -115,8 +115,6 @@ class AnalyzeView(ReservationView):
             return Response({"detail": "예약 종류(항공권·숙소)를 선택해 주세요."}, status=status.HTTP_400_BAD_REQUEST)
         if not uploads:
             return Response({"detail": "파일을 선택해 주세요."}, status=status.HTTP_400_BAD_REQUEST)
-        if len(uploads) > 1 and kind != FLIGHT:
-            return Response({"detail": "숙소 예약 확인서는 한 번에 한 개만 올릴 수 있어요."}, status=status.HTTP_400_BAD_REQUEST)
 
         indexes = [0]
         try:
@@ -147,8 +145,8 @@ class AnalyzeView(ReservationView):
         if isinstance(prepared, list):
             raw = parsed.model_dump()
             unreadable = sorted({n for n in raw.pop("unreadable_images", []) if isinstance(n, int) and 1 <= n <= len(indexes)})
-            notices += [f"{indexes[n - 1] + 1}번째 이미지에서 항공권 정보를 찾지 못했어요." for n in unreadable]
-            document, conflicts = merge.combine(validate.normalize(kind, raw))
+            notices += [f"{indexes[n - 1] + 1}번째 이미지에서 {KIND_LABELS[kind]} 정보를 찾지 못했어요." for n in unreadable]
+            document, conflicts = merge.combine(kind, validate.normalize(kind, raw))
             result = validate.build_result(kind, document)
             result["warnings"] += conflicts
             method, pages = files.IMAGE, len(prepared)
