@@ -35,7 +35,7 @@ interface ItineraryCardProps {
   item: ItineraryItem;
   first: boolean;
   last: boolean;
-  /** 위치별 지도 핀 번호 (stopKey -> 번호) */
+  /** 위치별 일정 순서 번호 (stopKey -> 번호). 지도 핀과 같은 번호다. */
   numbers: Map<string, number>;
   onRemove: (id: number) => void;
   onEdit: (item: ItineraryItem) => void;
@@ -49,7 +49,7 @@ export const canEditItem = (item: ItineraryItem) => item.source !== "auto";
 /** 장소를 다시 검색해 바꿀 수 있는 카드 (직접·AI로 추가한 장소. 항공편은 시간만 바꾼다) */
 export const canResearchPlace = (item: ItineraryItem) => canEditItem(item) && item.kind !== "flight";
 
-/** 일정 카드: 타임라인 점, 드래그 손잡이, 이름 + 지도 번호, 주소, 전화·영업시간, 수정(연필)·삭제(x) */
+/** 일정 카드: 타임라인 점, 드래그 손잡이, 이름 + 순서 번호, 주소, 전화·영업시간, 수정(연필)·삭제(x) */
 function ItineraryCard({ item, first, last, numbers, onRemove, onEdit, leg }: ItineraryCardProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.id });
@@ -65,7 +65,7 @@ function ItineraryCard({ item, first, last, numbers, onRemove, onEdit, leg }: It
     },
     [setNodeRef, photoRef],
   );
-  // 지도 핀 번호 (항공편은 출발지 쪽 공항을 빼므로 현지 공항 번호만 남는다)
+  // 일정 순서 번호 (항공편은 출발지 쪽 공항을 빼므로 현지 공항 번호만 남는다)
   const pins = item.stops.flatMap((stop, index) => {
     const number = numbers.get(stopKey(item.id, index));
     return number ? [{ number, badge: PIN_STYLE[pinKind(item, stop)].badge }] : [];
@@ -136,8 +136,8 @@ function ItineraryCard({ item, first, last, numbers, onRemove, onEdit, leg }: It
                     <span
                       key={pin.number}
                       className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${pin.badge}`}
-                      aria-label={`지도 ${pin.number}번`}
-                      title={`지도 ${pin.number}번`}
+                      aria-label={`일정 순서 ${pin.number}번`}
+                      title={`일정 순서 ${pin.number}번`}
                     >
                       {pin.number}
                     </span>

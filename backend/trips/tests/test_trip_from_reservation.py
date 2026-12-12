@@ -5,19 +5,21 @@
 - 비행 구간은 FlightSegment로 저장하고 Trip.flight_info에 요약(첫 가는 편·마지막 오는 편)을 함께 저장해 기존 화면이 그대로 동작한다.
 - 같은 요청 번호로 다시 보내면 여행을 하나만 만든다. 하나라도 틀리면 아무것도 저장하지 않는다.
 - 예약 정보로 등록한 항공편은 AI·경로 카드·여행 수정으로 바꾸지 않는다(숙소·일정은 그대로 바꿀 수 있다).
-- AI·외부 API를 부르지 않는다.
+- 사용자가 위치를 고르지 않은 숙소만 이름과 여행 도시로 찾아 좌표를 채운다. 찾지 못해도 여행은 만들어진다. AI는 부르지 않는다.
 """
 
+import threading
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .. import ai_planner
+from .. import ai_planner, places
 from ..models import FlightSegment, Hotel, ItineraryItem, Trip, TripMember
+from ..reservations import hotel_places
 from ..reservations import trips as reservation_trips
 
 User = get_user_model()
@@ -71,6 +73,10 @@ class TripFromReservationTestBase(APITestCase):
             patcher = mock.patch(target, side_effect=AssertionError(f"{target} 호출 금지"))
             patcher.start()
             self.addCleanup(patcher.stop)
+        # 숙소 위치 찾기는 HotelPlaceTests에서 따로 확인한다(여기서는 찾지 못한 것으로 둔다).
+        patcher = mock.patch.object(hotel_places, "find", return_value=None)
+        self.find = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def create(self, **changes):
         return self.client.post(URL, body(**changes), format="json")
@@ -155,6 +161,96 @@ class CreateTripTests(TripFromReservationTestBase):
         self.assertEqual((first.place_id, first.latitude, first.address, first.phone, first.city_code),
                          ("ChIJhotel", 35.69, "신주쿠 정확한 주소", "03-1234-5678", "tokyo"))
         self.assertEqual((second.place_id, second.latitude), ("", None))
+
+
+PLACE = {"place_id": "p1", "address": "일본 도쿄도 1-1", "latitude": 35.69, "longitude": 139.7, "phone": "03-1234"}
+
+
+class HotelPlaceTests(TripFromReservationTestBase):
+    def hotels(self):
+        return list(Hotel.objects.order_by("check_in"))
+
+    def test_hotels_without_a_picked_place_are_located(self):
+        self.find.return_value = PLACE
+        response = self.create()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual({call.args for call in self.find.call_args_list}, {("신주쿠 호텔", "tokyo"), ("아사쿠사 료칸", "tokyo")})
+        first, second = self.hotels()
+        self.assertEqual((first.latitude, first.longitude, first.place_id), (35.69, 139.7, "p1"))
+        self.assertEqual((first.name, first.address), ("신주쿠 호텔", "도쿄 신주쿠구 1-1"))  # 예약서에 적힌 값은 그대로
+        self.assertEqual(second.address, "일본 도쿄도 1-1")
+        self.assertEqual((str(first.check_in), str(first.check_out), str(first.check_in_time)), ("2026-11-10", "2026-11-12", "15:00:00"))
+        self.assertEqual(response.data["hotels"][0]["latitude"], 35.69)
+
+    def test_picked_place_is_kept(self):
+        picked = {"place_id": "mine", "latitude": 1.0, "longitude": 2.0, "address": "고른 주소", "phone": ""}
+        self.find.return_value = PLACE
+        self.create(hotel_places=[picked, None])
+        self.assertEqual([h.place_id for h in self.hotels()], ["mine", "p1"])
+        self.find.assert_called_once_with("아사쿠사 료칸", "tokyo")
+
+    def test_trip_is_created_when_places_cannot_be_found(self):
+        self.assertEqual(self.create().status_code, 201)
+        self.assertEqual([h.latitude for h in self.hotels()], [None, None])
+
+    def test_city_is_not_guessed_for_multi_city_trips(self):
+        destinations = [{"city": "도쿄", "city_code": "tokyo"}, {"city": "오사카", "city_code": "osaka"}]
+        self.create(destinations=destinations, hotel_cities=["", "osaka"])
+        self.find.assert_called_once_with("아사쿠사 료칸", "osaka")
+
+    def test_invalid_or_repeated_request_does_not_search(self):
+        self.create(start_date="2026-11-11")
+        self.find.assert_not_called()
+        self.create()
+        self.find.reset_mock()
+        self.assertEqual(self.create().status_code, 200)
+        self.find.assert_not_called()
+
+
+class FindHotelPlaceTests(SimpleTestCase):
+    def find(self, name, candidates, city="tokyo"):
+        found = [{"place_id": f"p{i}", "name": value, "description": ""} for i, value in enumerate(candidates)]
+        with mock.patch.object(places, "autocomplete_places", return_value=found) as self.search, \
+                mock.patch.object(places, "hotel_details", side_effect=lambda place_id, session: {**PLACE, "place_id": place_id}) as self.details:
+            result = hotel_places.find(name, city)
+        return result and result["place_id"]
+
+    def test_same_name_is_matched_ignoring_spacing_case_and_brackets(self):
+        self.assertEqual(self.find("Hotel Gracery Shinjuku (호텔 그레이스리)", ["Hotel Gracery Asakusa", "HOTEL GRACERY  SHINJUKU"]), "p1")
+        self.assertEqual(self.search.call_args.args[0], "Hotel Gracery Shinjuku")
+        self.assertEqual(self.search.call_args.kwargs["language"], "en")
+        self.assertEqual(self.search.call_args.args[1], self.details.call_args.args[1])  # 같은 검색 세션
+        self.assertEqual(self.find("신주쿠 호텔", ["신주쿠호텔"]), "p0")
+        self.assertEqual(self.search.call_args.kwargs["language"], "ko")
+        self.assertEqual(self.find("ホテル新宿", ["ホテル新宿"]), "p0")
+        self.assertEqual(self.search.call_args.kwargs["language"], "ja")
+
+    def test_uncertain_matches_are_left_unlocated(self):
+        for name, candidates in (
+            ("APA Hotel Shinjuku", ["APA Hotel Shinjuku Kabukicho Tower"]),  # 다른 지점
+            ("Grand Hotel Tokyo", ["Grand Hotel Tokyo A", "Grand Hotel Tokyo B"]),  # 후보가 여럿
+            ("신주쿠 호텔", ["긴자 호텔"]),
+            ("신주쿠 호텔", []),
+        ):
+            with self.subTest(name=name, candidates=candidates):
+                self.assertIsNone(self.find(name, candidates))
+                self.details.assert_not_called()
+
+    def test_unknown_city_does_not_search(self):
+        self.assertIsNone(self.find("신주쿠 호텔", ["신주쿠 호텔"], city="nowhere"))
+        self.search.assert_not_called()
+
+    def test_search_failure_is_ignored_and_same_hotel_is_searched_once(self):
+        with mock.patch.object(places, "autocomplete_places", side_effect=places.PlacesError("x")) as search:
+            self.assertEqual(hotel_places.find_all([("신주쿠 호텔", "tokyo"), ("신주쿠 호텔", "tokyo")]), {})
+        self.assertEqual(search.call_count, 1)
+
+    def test_slow_search_does_not_block_the_trip(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(hotel_places, "TOTAL_SECONDS", 0.05), \
+                mock.patch.object(hotel_places, "find", side_effect=lambda name, city: release.wait(5) and None if name == "느림" else PLACE):
+            self.assertEqual(hotel_places.find_all([("느림", "tokyo"), ("빠름", "tokyo")]), {("빠름", "tokyo"): PLACE})
 
 
 class ValidationTests(TripFromReservationTestBase):

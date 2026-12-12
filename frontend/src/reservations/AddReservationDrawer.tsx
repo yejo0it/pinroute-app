@@ -6,7 +6,6 @@ import type {
   FlightBooking,
   Hotel,
   HotelBooking,
-  HotelPlacePick,
   ItineraryCardInput,
   ItineraryItem,
   ReservationKind,
@@ -16,7 +15,7 @@ import type {
 } from "../types/api";
 import { formatMonthDay } from "../utils/date";
 import ReservationFlow from "./ReservationFlow";
-import { HotelPlaceSearch } from "./ReservationTripWizard";
+import { pickedPlaces } from "./reservationUtils";
 
 interface AddReservationDrawerProps {
   trip: Trip;
@@ -64,8 +63,6 @@ export default function AddReservationDrawer({ trip, kind, editFlight = false, o
   const [preview, setPreview] = useState<ReservationPreview | null>(null);
   const [mode, setMode] = useState<"add" | "replace">(editFlight ? "replace" : "add");
   const [decisions, setDecisions] = useState<("skip" | "replace")[]>([]);
-  const [places, setPlaces] = useState<(HotelPlacePick | null)[]>([]);
-  const [searching, setSearching] = useState<number | null>(null);
   const [extend, setExtend] = useState(false);
   const [skippedCards, setSkippedCards] = useState<Set<number>>(new Set());
   const [removeIds, setRemoveIds] = useState<Set<number>>(new Set());
@@ -80,7 +77,7 @@ export default function AddReservationDrawer({ trip, kind, editFlight = false, o
   const payload = (doc: FlightBooking | HotelBooking, nextMode = mode, nextDecisions = decisions) =>
     kind === "flight"
       ? { flight: doc as FlightBooking, flight_mode: nextMode }
-      : { hotels: doc as HotelBooking, hotel_decisions: nextDecisions, hotel_places: places };
+      : { hotels: doc as HotelBooking, hotel_decisions: nextDecisions, hotel_places: pickedPlaces(doc as HotelBooking) };
 
   const loadPreview = async (doc: FlightBooking | HotelBooking, nextMode = mode, nextDecisions = decisions) => {
     setBusy(true);
@@ -95,6 +92,7 @@ export default function AddReservationDrawer({ trip, kind, editFlight = false, o
     }
   };
 
+  const places = useMemo(() => (kind === "hotel" ? pickedPlaces(document as HotelBooking | null) : []), [kind, document]);
   // 경로에 넣을 새 카드: 새 구간과 저장할 숙소(추가·교체)
   const newCards = useMemo<ItineraryCardInput[]>(() => {
     if (!preview) return [];
@@ -188,6 +186,7 @@ export default function AddReservationDrawer({ trip, kind, editFlight = false, o
           <ReservationFlow
             fixedKind={kind}
             initial={initial}
+            destinations={trip.destinations}
             confirmLabel="변경 내용 미리보기"
             onConfirmed={(result) => {
               setDocument(result.document);
@@ -280,29 +279,9 @@ export default function AddReservationDrawer({ trip, kind, editFlight = false, o
                       </div>
                     )}
                     {(entry.status === "new" || entry.status === "replace") &&
-                      (places[entry.index] ? (
+                      places[entry.index] && (
                         <p className="mt-1 text-xs text-emerald-700">위치 연결됨 · {places[entry.index]?.address}</p>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setSearching(searching === entry.index ? null : entry.index)}
-                          className="mt-1 text-xs font-medium text-indigo-600 hover:underline"
-                        >
-                          지도 위치 찾기(선택)
-                        </button>
-                      ))}
-                    {searching === entry.index && !places[entry.index] && (
-                      <HotelPlaceSearch
-                        name={entry.stay.name ?? ""}
-                        city=""
-                        onPick={(place) => {
-                          const next = [...places];
-                          next[entry.index] = place;
-                          setPlaces(next);
-                          setSearching(null);
-                        }}
-                      />
-                    )}
+                      )}
                   </li>
                 ))}
               </ul>

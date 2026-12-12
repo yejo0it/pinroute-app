@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { toErrorMessage, validateReservation } from "../api/client";
-import type { FlightBooking, HotelBooking, ReservationKind, ReservationResult } from "../types/api";
+import type { Destination, FlightBooking, HotelBooking, ReservationKind, ReservationResult } from "../types/api";
 import FlightReview from "./FlightReview";
 import HotelReview from "./HotelReview";
 import ReservationUpload from "./ReservationUpload";
@@ -27,7 +27,17 @@ interface ReservationFlowProps {
   initial?: ReservationResult | null;
   /** 확인 버튼 문구 */
   confirmLabel?: string;
+  /** 여행지(숙소 검색을 이 도시 근처로 좁힌다) */
+  destinations?: Destination[];
 }
+
+/** 서버 검증 응답에는 고른 숙소 위치가 없으므로(화면에서만 쓰는 값) 같은 순서의 숙소에 다시 붙인다. */
+const keepPlaces = (result: ReservationResult, draft: FlightBooking | HotelBooking): ReservationResult => {
+  if (result.kind !== "hotel") return result;
+  const places = (draft as HotelBooking).stays.map((stay) => stay.place ?? null);
+  const stays = (result.document as HotelBooking).stays.map((stay, index) => ({ ...stay, place: places[index] }));
+  return { ...result, document: { stays } };
+};
 
 const KIND_LABEL: Record<ReservationKind, string> = { flight: "항공권", hotel: "숙소" };
 
@@ -35,7 +45,7 @@ const KIND_LABEL: Record<ReservationKind, string> = { flight: "항공권", hotel
  * 예약 확인서 분석 → 확인·수정 → 검증 흐름. 업로드와 확인 화면을 묶은 재사용 컴포넌트다.
  * 여행·항공편·숙소에는 저장하지 않고, 검증된 예약 정보 객체만 onConfirmed로 넘긴다.
  */
-export default function ReservationFlow({ onConfirmed, fixedKind, initial = null, confirmLabel = "예약 정보 확인" }: ReservationFlowProps) {
+export default function ReservationFlow({ onConfirmed, fixedKind, initial = null, confirmLabel = "예약 정보 확인", destinations }: ReservationFlowProps) {
   const [kind, setKind] = useState<ReservationKind>(fixedKind ?? "flight");
   const [step, setStep] = useState<Step>(() =>
     initial
@@ -80,7 +90,7 @@ export default function ReservationFlow({ onConfirmed, fixedKind, initial = null
     setChecking(true);
     setMessage("");
     try {
-      const result = await validateReservation(kind, step.draft);
+      const result = keepPlaces(await validateReservation(kind, step.draft), step.draft);
       setStep({ ...step, draft: result.document, result });
       if (result.valid) onConfirmed(result);
       else setMessage("입력 칸의 오류를 고친 뒤 다시 확인해 주세요.");
@@ -153,6 +163,7 @@ export default function ReservationFlow({ onConfirmed, fixedKind, initial = null
             <HotelReview
               original={step.original as HotelBooking}
               value={step.draft as HotelBooking}
+              destinations={destinations}
               errors={step.result.errors}
               warnings={step.result.warnings}
               onChange={(draft) => setStep({ ...step, draft })}

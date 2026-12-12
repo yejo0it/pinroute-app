@@ -3,6 +3,7 @@ import type {
   FlightBooking,
   FlightSegmentData,
   HotelBooking,
+  HotelPlacePick,
   HotelStayData,
   ReservationIssue,
 } from "../types/api";
@@ -38,6 +39,10 @@ export const EMPTY_STAY: HotelStayData = {
 /** 직접 입력으로 시작할 때의 빈 예약 정보(칸이 하나씩 있다) */
 export const emptyFlight = (): FlightBooking => ({ itineraries: [{ status: null, segments: [{ ...EMPTY_SEGMENT }] }] });
 export const emptyHotel = (): HotelBooking => ({ stays: [{ ...EMPTY_STAY }] });
+
+/** 숙소별로 고른 위치(hotels.stays와 같은 순서). 주소는 확인 화면에 보인 값을 그대로 저장한다. */
+export const pickedPlaces = (booking: HotelBooking | null): (HotelPlacePick | null)[] =>
+  (booking?.stays ?? []).map((stay) => (stay.place ? { ...stay.place, address: stay.address || stay.place.address } : null));
 
 type Json = Record<string, unknown> | unknown[];
 

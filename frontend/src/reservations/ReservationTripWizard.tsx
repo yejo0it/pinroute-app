@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createTripFromReservations, getHotelDetails, searchHotels, toErrorMessage } from "../api/client";
+import { createTripFromReservations, toErrorMessage } from "../api/client";
 import { SuggestInput, TextInput } from "../components/formFields";
 import { searchCities, type CityOption } from "../onboarding/cities";
 import type {
   Destination,
   FlightBooking,
   HotelBooking,
-  HotelPlacePick,
-  HotelSuggestion,
   ReservationResult,
   Trip,
 } from "../types/api";
 import { formatMonthDay } from "../utils/date";
 import ReservationFlow from "./ReservationFlow";
+import { pickedPlaces } from "./reservationUtils";
 import { guessHotelCity, segmentsOf, suggestDates, suggestDestinations } from "./tripPlan";
 
 type Step = "flight" | "hotel" | "review";
@@ -28,87 +27,9 @@ interface ReservationTripWizardProps {
   onBack: () => void;
 }
 
-/** 숙소 위치 찾기: 기존 숙소 검색(Google Places 자동완성)을 사용자가 누를 때만 쓴다. 고르면 같은 세션으로 상세를 받는다. */
-export function HotelPlaceSearch({ name, city, onPick }: { name: string; city: string; onPick: (place: HotelPlacePick) => void }) {
-  const [query, setQuery] = useState(name);
-  const [items, setItems] = useState<HotelSuggestion[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const sessionToken = useRef(crypto.randomUUID());
-
-  const search = async () => {
-    if (!query.trim()) return;
-    setLoading(true);
-    setError("");
-    try {
-      setItems(await searchHotels({ input: query.trim(), sessionToken: sessionToken.current, city }));
-    } catch (err) {
-      setError(toErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const pick = async (item: HotelSuggestion) => {
-    setLoading(true);
-    try {
-      const detail = await getHotelDetails(item.place_id, sessionToken.current);
-      onPick({ ...detail, address: detail.address || item.description });
-    } catch (err) {
-      setError(toErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="mt-2 rounded-xl bg-slate-50 p-3">
-      <div className="flex gap-2">
-        <TextInput
-          compact
-          aria-label="숙소 검색어"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              search();
-            }
-          }}
-        />
-        <button
-          type="button"
-          onClick={search}
-          disabled={loading}
-          className="shrink-0 rounded-xl bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-100 disabled:opacity-50"
-        >
-          검색
-        </button>
-      </div>
-      {error && <p className="mt-2 text-xs text-rose-600">{error}</p>}
-      {items.length > 0 && (
-        <ul className="mt-2 space-y-1">
-          {items.map((item) => (
-            <li key={item.place_id}>
-              <button
-                type="button"
-                onClick={() => pick(item)}
-                className="w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white"
-              >
-                <span className="block truncate font-medium text-slate-800">{item.name}</span>
-                <span className="block truncate text-xs text-slate-500">{item.description}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 /**
  * 예약 정보로 여행 만들기: 항공권(필수) → 숙소(선택) → 최종 확인 → 여행 만들기.
- * 1단계의 업로드·확인 화면(ReservationFlow)을 그대로 쓰고, 마지막에 여행 기간·여행지·숙소 위치를 확인한 뒤 한 번에 저장한다.
+ * 1단계의 업로드·확인 화면(ReservationFlow)을 그대로 쓰고, 마지막에 여행 기간·여행지를 확인한 뒤 한 번에 저장한다.
  * 관광 일정은 만들지 않고, 항공·숙소 카드는 여행 상세를 처음 열 때 예약 정보 그대로 만들어진다.
  */
 export default function ReservationTripWizard({ onComplete, onBack }: ReservationTripWizardProps) {
@@ -120,9 +41,7 @@ export default function ReservationTripWizard({ onComplete, onBack }: Reservatio
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [unknownAirports, setUnknownAirports] = useState<string[]>([]);
   const [cityQuery, setCityQuery] = useState("");
-  const [places, setPlaces] = useState<(HotelPlacePick | null)[]>([]);
   const [hotelCities, setHotelCities] = useState<string[]>([]);
-  const [searching, setSearching] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   // 같은 요청을 두 번 보내도 여행이 하나만 만들어지도록 화면을 여는 동안 같은 번호를 쓴다.
@@ -131,6 +50,8 @@ export default function ReservationTripWizard({ onComplete, onBack }: Reservatio
   const flightDoc = flight?.document as FlightBooking | undefined;
   const hotelDoc = (hotels?.document as HotelBooking | undefined) ?? null;
   const stays = hotelDoc?.stays ?? [];
+  // 숙소 단계의 검색 도시: 항공권에서 정한 여행지
+  const flightCities = useMemo(() => (flightDoc ? suggestDestinations(flightDoc).destinations : []), [flightDoc]);
   const segments = useMemo(() => (flightDoc ? segmentsOf(flightDoc) : []), [flightDoc]);
 
   // 최종 확인에 들어갈 때 기본값을 정한다(이미 고친 값은 덮어쓰지 않는다).
@@ -144,7 +65,6 @@ export default function ReservationTripWizard({ onComplete, onBack }: Reservatio
     setEnd(dates.end);
     setDestinations(suggestion.destinations);
     setUnknownAirports(suggestion.unknownAirports);
-    setPlaces(stays.map(() => null));
     setHotelCities(stays.map((stay) => guessHotelCity(stay, suggestion.destinations)));
   }, [step, flightDoc, hotelDoc, stays]);
 
@@ -172,7 +92,7 @@ export default function ReservationTripWizard({ onComplete, onBack }: Reservatio
         start_date: start,
         end_date: end,
         destinations,
-        hotel_places: places,
+        hotel_places: pickedPlaces(hotelDoc),
         hotel_cities: hotelCities,
       });
       onComplete(trip);
@@ -233,6 +153,7 @@ export default function ReservationTripWizard({ onComplete, onBack }: Reservatio
             key="hotel"
             fixedKind="hotel"
             initial={hotels}
+            destinations={flightCities}
             confirmLabel="숙소 확인하고 다음"
             onConfirmed={(result) => {
               setHotels(result);
@@ -355,37 +276,13 @@ export default function ReservationTripWizard({ onComplete, onBack }: Reservatio
                         ))}
                       </select>
                     </label>
-                    {places[position] ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
-                        <i className="fas fa-map-marker-alt" aria-hidden="true" /> 위치 연결됨 · {places[position]?.address}
-                        <button
-                          type="button"
-                          onClick={() => setPlaces(places.map((value, i) => (i === position ? null : value)))}
-                          className="ml-1 text-slate-400 hover:text-rose-500"
-                        >
-                          해제
-                        </button>
+                    {stay.place && (
+                      <span className="text-xs text-emerald-700">
+                        <i className="fas fa-map-marker-alt mr-1" aria-hidden="true" />
+                        위치 연결됨 · {stay.address || stay.place.address}
                       </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setSearching(searching === position ? null : position)}
-                        className="text-xs font-medium text-indigo-600 hover:underline"
-                      >
-                        지도 위치 찾기(선택)
-                      </button>
                     )}
                   </div>
-                  {searching === position && !places[position] && (
-                    <HotelPlaceSearch
-                      name={stay.name ?? ""}
-                      city={destinations.find((item) => item.city_code === hotelCities[position])?.city ?? ""}
-                      onPick={(place) => {
-                        setPlaces(places.map((value, i) => (i === position ? place : value)));
-                        setSearching(null);
-                      }}
-                    />
-                  )}
                 </div>
               ))}
             </section>

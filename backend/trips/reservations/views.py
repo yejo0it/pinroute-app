@@ -179,7 +179,7 @@ class TripFromReservationView(ReservationView):
     """
     `POST /api/v1/trips/from-reservations/` — 확인한 예약 정보(항공권 필수·숙소 선택)로 여행을 만든다(2단계).
     여행·비행 구간·숙소를 한 번에 저장하고(부분 저장 없음), 같은 request_id로 다시 오면 처음 만든 여행을 200으로 돌려준다.
-    AI·외부 API를 부르지 않는다.
+    사용자가 위치를 고르지 않은 숙소만 Google Places에서 찾는다(찾지 못해도 만들어진다). AI는 부르지 않는다.
     """
 
     parser_classes = [JSONParser]

@@ -37,9 +37,12 @@ export function tripDates(trip: Trip): string[] {
   return dates;
 }
 
+/** 공항을 입력하지 않은 항공편의 위치 이름 */
+const UNKNOWN_AIRPORT = "공항 미지정";
+
 const airportStop = (airport: Airport | null | undefined, caption: string): ItineraryStop => {
   const found = airport ? findAirport(airport.code, airport.name) : undefined;
-  return { kind: "airport", caption, label: airport?.name ?? "공항 미지정", lat: found?.lat, lng: found?.lng };
+  return { kind: "airport", caption, label: airport?.name ?? UNKNOWN_AIRPORT, lat: found?.lat, lng: found?.lng };
 };
 
 const hotelCard = (hotel: Hotel, day: string, label: string, subtitle = ""): ItineraryCardInput => ({
@@ -154,17 +157,19 @@ const isHomeAirport = (item: ItineraryItem, stopIndex: number) =>
     (item.time_label === "귀국" && stopIndex === item.stops.length - 1));
 
 /**
- * 카드 순서대로 좌표가 있는 위치에 1부터 번호를 매긴다(출발지 쪽 공항은 빼고 현지 공항부터).
- * 카드 순서를 바꾸면 지도 핀 번호도 따라 바뀐다.
+ * 저장된 카드 순서대로 1부터 번호를 매긴다(출발지 쪽 공항은 빼고 현지 공항부터). 번호는 일정 순서이므로 좌표가 없는
+ * 위치(지도에서 찾지 못한 숙소 등)에도 매기고, 지도 핀(points)은 좌표가 있는 위치만 같은 번호로 만든다.
+ * 카드 순서를 바꾸거나 지우면 목록과 지도 번호가 함께 바뀐다.
  */
 export function numberStops(items: ItineraryItem[]): { points: RoutePoint[]; numbers: Map<string, number> } {
   const points: RoutePoint[] = [];
   const numbers = new Map<string, number>();
   items.forEach((item) =>
     item.stops.forEach((stop, stopIndex) => {
-      if (stop.lat == null || stop.lng == null || isHomeAirport(item, stopIndex)) return;
-      const order = points.length + 1;
+      if (isHomeAirport(item, stopIndex) || stop.label === UNKNOWN_AIRPORT) return;
+      const order = numbers.size + 1;
       numbers.set(stopKey(item.id, stopIndex), order);
+      if (stop.lat == null || stop.lng == null) return;
       points.push({ order, kind: pinKind(item, stop), label: stop.label, lat: stop.lat, lng: stop.lng });
     }),
   );
