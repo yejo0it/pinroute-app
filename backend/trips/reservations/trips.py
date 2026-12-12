@@ -6,7 +6,8 @@
 - 여행·비행 구간·숙소를 한 트랜잭션에서 만든다(부분 저장 없음). 같은 요청 번호로 다시 오면 처음 만든 여행을 돌려준다.
 - 비행 구간은 FlightSegment로 저장하고, 기존 화면·AI 기능을 위해 Trip.flight_info에 요약(첫 가는 편·마지막 오는 편)을 함께 저장한다.
 - 경로 카드는 만들지 않는다: 기존 여행처럼 상세 화면을 처음 열 때 항공·숙소 카드가 만들어진다(관광 일정은 만들지 않는다).
-- AI·외부 API를 부르지 않는다. 숙소 위치는 화면에서 사용자가 기존 숙소 검색으로 고른 값만 받는다.
+- 숙소 위치는 사용자가 화면에서 고른 값을 쓰고, 고르지 않은 숙소만 이름과 여행 도시로 찾는다(hotel_places). 좌표가 있어야
+  지도 마커와 이동 구간에 나온다. 찾지 못해도 여행은 만들어진다. AI는 부르지 않는다.
 """
 
 from datetime import date, datetime, time
@@ -16,7 +17,7 @@ from rest_framework import serializers
 
 from ..models import FlightSegment, Trip
 from ..serializers import DestinationSerializer, TripSerializer
-from . import validate
+from . import hotel_places, validate
 from .schemas import FLIGHT, HOTEL
 
 class ReservationTripError(Exception):
@@ -153,6 +154,25 @@ def _hotel_payload(stay, place, city_code):
     }
 
 
+def _fill_hotel_places(hotels, destinations):
+    """위치(좌표)가 없는 숙소의 위치를 찾아 채운다. 예약서의 주소·전화번호가 있으면 그대로 둔다."""
+    # 숙소의 여행지를 고르지 않았으면 여행지가 한 곳일 때만 그 도시로 찾는다.
+    only_city = destinations[0].get("city_code", "") if len(destinations) == 1 else ""
+    missing = {
+        index: (hotel["name"], hotel["city_code"] or only_city)
+        for index, hotel in enumerate(hotels) if hotel["latitude"] is None or hotel["longitude"] is None
+    }
+    found = hotel_places.find_all([query for query in missing.values() if query[1]])
+    for index, query in missing.items():
+        place = found.get(query)
+        if place:
+            hotel = hotels[index]
+            hotel.update(
+                place_id=place["place_id"], latitude=place["latitude"], longitude=place["longitude"],
+                address=hotel["address"] or place["address"][:255], phone=hotel["phone"] or place["phone"][:40],
+            )
+
+
 def create_trip(user, data, request=None):
     """
     검증된 요청(TripFromReservationSerializer) -> (Trip, created). 같은 요청 번호면 (기존 여행, False).
@@ -187,6 +207,8 @@ def create_trip(user, data, request=None):
     serializer = TripSerializer(data=payload, context={"request": request})
     if not serializer.is_valid():
         raise ReservationTripError(serializer.errors)
+    # 저장할 수 있는 요청일 때만, 트랜잭션 밖에서 찾는다.
+    _fill_hotel_places(serializer.validated_data.get("hotels") or [], payload["destinations"])
 
     try:
         with transaction.atomic():

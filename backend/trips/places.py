@@ -80,12 +80,12 @@ def autocomplete_hotels(query, session_token, city="", city_code=""):
     return autocomplete_places(query, session_token, city=city, city_code=city_code, kind="hotel")
 
 
-def autocomplete_places(query, session_token, city="", city_code="", kind=""):
-    """장소 자동완성 후보 [{place_id, name, description}]. kind를 주면 그 유형만 찾는다."""
+def autocomplete_places(query, session_token, city="", city_code="", kind="", language="ko"):
+    """장소 자동완성 후보 [{place_id, name, description}]. kind를 주면 그 유형만 찾는다. language는 결과 이름의 언어."""
     body = {
         "input": query,
         "sessionToken": session_token,
-        "languageCode": "ko",
+        "languageCode": language,
     }
     if kind in PLACE_TYPES:
         body["includedPrimaryTypes"] = PLACE_TYPES[kind]

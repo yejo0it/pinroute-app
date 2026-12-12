@@ -1,6 +1,8 @@
-import type { HotelBooking, ReservationIssue } from "../types/api";
+import type { Destination, HotelBooking, HotelStayData, ReservationIssue } from "../types/api";
+import HotelPlaceField from "./HotelPlaceField";
 import ReviewInput from "./ReviewInput";
 import { EMPTY_STAY, issueMap, setByPath } from "./reservationUtils";
+import { guessHotelCity } from "./tripPlan";
 
 interface HotelReviewProps {
   original: HotelBooking;
@@ -8,16 +10,22 @@ interface HotelReviewProps {
   errors: ReservationIssue[];
   warnings: ReservationIssue[];
   onChange: (value: HotelBooking) => void;
+  /** 여행지(숙소를 이 도시 근처에서 찾는다) */
+  destinations?: Destination[];
 }
 
 /**
  * 숙소 확인·수정 화면: 숙소 예약마다 이름·주소·체크인/체크아웃 날짜·시각을 보여 주고 고치게 한다.
  * 체크인·체크아웃 시각은 문서에 있을 때만 채워지며, 비어 있어도 괜찮은 선택 항목이다.
+ * 읽은 숙소 이름으로 숙소를 검색해 고르면 위치가 연결되고, 비어 있던 이름·주소가 채워진다.
  */
-export default function HotelReview({ original, value, errors, warnings, onChange }: HotelReviewProps) {
+export default function HotelReview({ original, value, errors, warnings, onChange, destinations = [] }: HotelReviewProps) {
   const errorOf = issueMap(errors);
   const warningOf = issueMap(warnings);
   const update = (path: string, next: string | null) => onChange(setByPath(value, path, next));
+
+  const updateStay = (index: number, changes: Partial<HotelStayData>) =>
+    onChange(setByPath(value, `stays.${index}`, { ...value.stays[index], ...changes }));
 
   const input = (
     index: number,
@@ -65,6 +73,15 @@ export default function HotelReview({ original, value, errors, warnings, onChang
           <div className="grid gap-3 sm:grid-cols-2">
             {input(index, "name", "숙소 이름", { className: "sm:col-span-2", maxLength: 150 })}
             {input(index, "address", "주소", { className: "sm:col-span-2", optional: true, maxLength: 255 })}
+            <HotelPlaceField
+              id={`stays.${index}.place`}
+              name={stay.name}
+              cityCode={guessHotelCity(stay, destinations)}
+              place={stay.place ?? null}
+              onPick={(place, item) => updateStay(index, { place, name: stay.name || item.name, address: stay.address || place.address })}
+              // 위치를 고르며 채운 주소는 함께 비워, 다시 고른 숙소의 주소가 들어가게 한다.
+              onClear={() => updateStay(index, { place: null, address: stay.address === stay.place?.address ? null : stay.address })}
+            />
             {input(index, "check_in_date", "체크인 날짜", { type: "date" })}
             {input(index, "check_in_time", "체크인 시각", { type: "time", optional: true })}
             {input(index, "check_out_date", "체크아웃 날짜", { type: "date" })}

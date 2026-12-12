@@ -750,6 +750,8 @@ export interface HotelStayData {
   check_out_time: string | null;
   status: string | null;
   notes: string[];
+  /** 숙소 단계에서 고른 위치(화면에서만 쓰고, 저장할 때 hotel_places로 보낸다) */
+  place?: HotelPlacePick | null;
 }
 
 export interface HotelBooking {
