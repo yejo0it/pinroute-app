@@ -119,7 +119,7 @@ def prepare(upload):
 
 def prepare_many(uploads):
     """
-    여러 장의 항공권 이미지 -> (PreparedDocument 목록, 각 문서의 원래 순서 목록).
+    여러 장의 예약 확인 이미지 -> (PreparedDocument 목록, 각 문서의 원래 순서 목록).
     PDF는 섞을 수 없고(한 번에 한 개), 내용이 같은 파일은 한 번만 쓴다. 문제가 있는 파일은 순서를 담아 ReservationFileError.
     """
     if len(uploads) > MAX_FILES:

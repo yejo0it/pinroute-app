@@ -3,16 +3,17 @@ import { analyzeReservation, errorDataOf, toErrorMessage } from "../api/client";
 import type { ReservationKind, ReservationResult } from "../types/api";
 
 const MAX_BYTES = 10 * 1024 * 1024;
-/** 항공권 이미지 여러 장: 개수·합계 크기 상한(서버와 같다) */
+/** 이미지 여러 장: 개수·합계 크기 상한(서버와 같다) */
 const MAX_FILES = 4;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
 const ALLOWED = ["application/pdf", "image/jpeg", "image/png"];
 const EXTENSION = /\.(pdf|jpe?g|png)$/i;
 
-const KIND_TEXT: Record<ReservationKind, { title: string; icon: string; hint: string }> = {
-  flight: { title: "항공권 예약 확인서", icon: "fas fa-plane", hint: "왕복·경유·다구간 항공권도 구간별로 읽어 와요." },
-  hotel: { title: "숙소 예약 확인서", icon: "fas fa-bed", hint: "숙소 이름·주소와 체크인·체크아웃 날짜를 읽어 와요." },
+/** images: 이미지 여러 장을 함께 올리면 좋은 경우(끌어다 놓기 안내 뒤에 붙는다) */
+const KIND_TEXT: Record<ReservationKind, { title: string; icon: string; hint: string; list: string; images: string }> = {
+  flight: { title: "항공권 예약 확인서", icon: "fas fa-plane", hint: "왕복·경유·다구간 항공권도 구간별로 읽어 와요.", list: "올릴 항공권 이미지", images: "출국편·귀국편 이미지는" },
+  hotel: { title: "숙소 예약 확인서", icon: "fas fa-bed", hint: "숙소 이름·주소와 체크인·체크아웃 날짜를 읽어 와요.", list: "올릴 숙소 이미지", images: "나누어 캡처한 이미지는" },
 };
 
 /** 업로드 전에 걸러 바로 알려 준다(파일 선택·끌어다 놓기 공통. 서버도 파일 내용으로 다시 확인한다). */
@@ -54,7 +55,7 @@ interface ReservationUploadProps {
 
 /**
  * 예약 확인서 업로드 칸(항공권 / 숙소). 파일 선택 또는 끌어다 놓기 → 분석 중(취소 가능) → 실패 시 재시도·직접 입력.
- * PDF와 숙소 파일은 한 개를 고르면 바로 분석한다. 항공권 이미지(JPG·PNG)는 출국편·귀국편처럼 여러 장(최대 4장)을
+ * PDF는 한 개를 고르면 바로 분석한다. 이미지(JPG·PNG)는 출국편·귀국편이나 나누어 캡처한 숙소 예약처럼 여러 장(최대 4장)을
  * 모아 목록에서 확인·삭제한 뒤 한 번에 분석한다(서버가 하나의 예약 정보로 합친다).
  * 여행 생성 화면과 분리된 독립 컴포넌트라 새 여행 만들기('예약 정보로 만들기')와 기존 여행에 추가 화면이 그대로 쓸 수 있다.
  */
@@ -67,7 +68,6 @@ export default function ReservationUpload({ kind, onAnalyzed, onManual, disabled
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const copy = KIND_TEXT[kind];
-  const multiple = kind === "flight";
 
   // 화면을 떠나면 진행 중인 분석 요청을 취소한다.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -98,19 +98,17 @@ export default function ReservationUpload({ kind, onAnalyzed, onManual, disabled
       setPhase({ status: "failed", files: [invalid], message: fileProblem(invalid), fileIndex: null });
       return;
     }
-    // PDF와 숙소 파일은 한 개만, 고르면 바로 분석한다(기존 방식).
-    if (!multiple || incoming.some(isPdf)) {
+    // PDF는 한 개만, 고르면 바로 분석한다.
+    if (incoming.some(isPdf)) {
       if (incoming.length > 1 || staged.length > 0) {
-        const message = multiple
-          ? "PDF는 한 번에 한 개만 올릴 수 있어요. 여러 장은 JPG·PNG 이미지로 올려 주세요."
-          : "숙소 예약 확인서는 한 번에 한 개만 올릴 수 있어요.";
+        const message = "PDF는 한 번에 한 개만 올릴 수 있어요. 여러 장은 JPG·PNG 이미지로 올려 주세요.";
         setPhase({ status: "failed", files: [], message, fileIndex: null });
         return;
       }
       analyze(incoming);
       return;
     }
-    // 항공권 이미지는 목록에 모은다(같은 파일은 한 번만, 개수·합계 크기 상한).
+    // 이미지는 목록에 모은다(같은 파일은 한 번만, 개수·합계 크기 상한).
     const next = [...staged];
     const skipped: string[] = [];
     for (const file of incoming) {
@@ -210,7 +208,7 @@ export default function ReservationUpload({ kind, onAnalyzed, onManual, disabled
         ref={inputRef}
         type="file"
         accept={ACCEPT}
-        multiple={multiple}
+        multiple
         onChange={pick}
         className="hidden"
         aria-label={`${copy.title} 파일 선택`}
@@ -263,7 +261,7 @@ export default function ReservationUpload({ kind, onAnalyzed, onManual, disabled
           )}
 
           {staged.length > 0 && (
-            <ul className="mt-4 space-y-1.5" aria-label="올릴 항공권 이미지">
+            <ul className="mt-4 space-y-1.5" aria-label={copy.list}>
               {staged.map((file, index) => (
                 <li
                   key={`${file.name}-${file.size}-${file.lastModified}`}
@@ -338,9 +336,7 @@ export default function ReservationUpload({ kind, onAnalyzed, onManual, disabled
             <span className="text-xs text-slate-400">PDF(5쪽 이하) · JPG · PNG, 10MB 이하</span>
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            {multiple
-              ? `파일을 이 칸에 끌어다 놓아도 돼요. 출국편·귀국편 이미지는 최대 ${MAX_FILES}장까지 함께 올릴 수 있어요.`
-              : "파일을 이 칸에 끌어다 놓아도 돼요."}
+            파일을 이 칸에 끌어다 놓아도 돼요. {copy.images} 최대 {MAX_FILES}장까지 함께 올릴 수 있어요.
           </p>
         </>
       )}

@@ -66,9 +66,19 @@ class HotelDocument(BaseModel):
     stays: list[HotelStay]
 
 
+class HotelImagesDocument(HotelDocument):
+    """숙소 이미지 여러 장을 한 번에 읽을 때의 응답. 읽지 못한 이미지 번호를 함께 받는다."""
+
+    unreadable_images: list[int] = Field(
+        description="숙소 예약 정보를 찾을 수 없었던 이미지 번호(1부터). 모두 읽었으면 빈 목록"
+    )
+
+
 FLIGHT, HOTEL = "flight", "hotel"
 KINDS = (FLIGHT, HOTEL)
+KIND_LABELS = {FLIGHT: "항공권", HOTEL: "숙소"}
 DOCUMENT_MODELS = {FLIGHT: FlightDocument, HOTEL: HotelDocument}
+IMAGES_DOCUMENT_MODELS = {FLIGHT: FlightImagesDocument, HOTEL: HotelImagesDocument}
 
 # 필드 목록(정규화·검증이 같은 순서를 쓴다)
 SEGMENT_TEXT_FIELDS = ("airline_name", "departure_airport_name", "arrival_airport_name")
