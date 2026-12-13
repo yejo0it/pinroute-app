@@ -284,6 +284,28 @@ def _registered_hotel(trip, item):
 HOTEL_ENDS = ("체크인", "체크아웃")
 
 
+def hotel_card_items(trip, hotel):
+    """등록 숙소의 자동 카드(체크인·숙박·체크아웃). 숙소와 카드는 숙소명과 숙박 기간으로 이어진다."""
+    return trip.itinerary_items.filter(
+        source=ItineraryItem.Source.AUTO, kind=ItineraryItem.Kind.HOTEL, title=hotel.name,
+        day__gte=hotel.check_in, day__lte=hotel.check_out or trip.end_date,
+    )
+
+
+def apply_hotel_to_cards(hotel, cards):
+    """
+    숙소를 고친 뒤 그 숙소의 카드(cards: 고치기 전에 찾아 둔 카드)를 같은 자리에서 새 이름·위치로 바꾼다.
+    카드의 날짜·순서·시간은 그대로다(일정 번호가 바뀌지 않는다).
+    """
+    for item in cards:
+        item.title = hotel.name
+        item.stops = [{"kind": "hotel", "caption": item.time_label, "label": hotel.address or hotel.name,
+                       "lat": hotel.latitude, "lng": hotel.longitude}]
+        item.phone = hotel.phone
+        item.place_id = hotel.place_id
+        item.save(update_fields=["title", "stops", "phone", "place_id", "updated_at"])
+
+
 def sync_after_card_delete(trip, item):
     """
     경로에서 자동 생성된 항공·숙소 카드(item)를 지우기 전에 등록 정보를 맞춘다.
@@ -309,12 +331,7 @@ def sync_after_card_delete(trip, item):
         hotel = _registered_hotel(trip, item)
         if hotel is None:
             return False, []
-        others = list(
-            trip.itinerary_items.filter(source=ItineraryItem.Source.AUTO, kind=ItineraryItem.Kind.HOTEL, title=item.title,
-                                        day__gte=hotel.check_in, day__lte=hotel.check_out or trip.end_date)
-            .exclude(pk=item.pk)
-            .values_list("id", flat=True)
-        )
+        others = list(hotel_card_items(trip, hotel).exclude(pk=item.pk).values_list("id", flat=True))
         hotel.delete()
         return True, others
     return False, []

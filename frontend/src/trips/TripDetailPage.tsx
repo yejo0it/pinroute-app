@@ -12,7 +12,7 @@ import {
   toErrorMessage,
 } from "../api/client";
 import { ROUTES, tripTabFromSegment, tripTabPath, type TripTab } from "../routes";
-import type { Airport, ItineraryItem, ItineraryLeg, ItineraryResponse, PlaceKind, ReservationKind, Trip } from "../types/api";
+import type { Airport, Hotel, ItineraryItem, ItineraryLeg, ItineraryResponse, PlaceKind, ReservationKind, Trip } from "../types/api";
 import { formatMeridiemTime } from "../components/pickers";
 import ExpensePage from "../expenses/ExpensePage";
 import PackingNote from "../packing/PackingNotePage";
@@ -22,9 +22,10 @@ import { formatMonthDay, todayISODate } from "../utils/date";
 import AddReservationDrawer from "../reservations/AddReservationDrawer";
 import AddPlaceDrawer from "./AddPlaceDrawer";
 import AiPlannerDrawer, { type Message as AiMessage } from "./AiPlannerDrawer";
+import EditHotelDrawer from "./EditHotelDrawer";
 import EditItemDrawer from "./EditItemDrawer";
 import InviteDialog from "./InviteDialog";
-import TripItinerary from "./TripItinerary";
+import TripItinerary, { isRegisteredHotelCard } from "./TripItinerary";
 import TripMap from "./TripMap";
 import { cityPoints, dayLabel, initialCards, numberStops, tripDates } from "./tripDays";
 import { dDayLabel, tripColor } from "./tripUtils";
@@ -120,11 +121,34 @@ const dayRange = (days: string[]) =>
     ? `${formatMonthDay(days[0])} ~ ${formatMonthDay(days[days.length - 1])}`
     : formatMonthDay(days[0]);
 
-/** 요약 카드의 숙소 한 곳: 숙소명 / 묵는 기간 / 주소를 한 줄씩 (긴 숙소명도 자르지 않고 줄바꿈) */
-function HotelSummary({ name, period, address }: { name: string; period: string; address: string }) {
+/** 요약 카드의 숙소 한 곳: 숙소명 / 묵는 기간 / 주소를 한 줄씩 (긴 숙소명도 자르지 않고 줄바꿈). 등록 숙소는 수정(연필) */
+function HotelSummary({
+  name,
+  period,
+  address,
+  onEdit,
+}: {
+  name: string;
+  period: string;
+  address: string;
+  onEdit?: () => void;
+}) {
   return (
     <li className="flex flex-col gap-1 rounded-xl bg-slate-50 px-3.5 py-3">
-      <p className="break-words text-sm font-semibold text-slate-800">{name}</p>
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 break-words text-sm font-semibold text-slate-800">{name}</p>
+        {onEdit && (
+          <button
+            type="button"
+            onClick={onEdit}
+            aria-label={`${name} 수정`}
+            title="수정"
+            className="-mr-1 -mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-indigo-50 hover:text-indigo-600"
+          >
+            <i className="fas fa-pen text-[11px]" aria-hidden="true" />
+          </button>
+        )}
+      </div>
       <p className="flex items-center gap-1.5 text-xs text-slate-500">
         <i className="far fa-calendar text-[11px] text-slate-400" aria-hidden="true" />
         {period}
@@ -168,6 +192,8 @@ interface TripBasicsProps {
   onReservation?: (kind: ReservationKind, editFlight?: boolean) => void;
   /** 예약 항공 구간 하나 지우기(경로의 그 항공 카드도 함께) */
   onDeleteSegment?: (order: number) => Promise<void>;
+  /** 등록 숙소 수정 열기 (일정을 불러오기 전이면 없다) */
+  onEditHotel?: (hotel: Hotel) => void;
 }
 
 /** 예약 확인서로 추가하는 작은 버튼 */
@@ -185,7 +211,7 @@ function ReservationButton({ label, onClick }: { label: string; onClick: () => v
  * 여행을 만들 때 등록한 항공·숙소에 더해, 여행 경로에서 추가한 공항·숙소도 함께 보여준다.
  * 항공·숙소는 선택 입력이라 비어 있으면 안내와 바로 추가 버튼을 보여준다.
  */
-function TripBasics({ trip, items, onAdd, onReservation, onDeleteSegment }: TripBasicsProps) {
+function TripBasics({ trip, items, onAdd, onReservation, onDeleteSegment, onEditHotel }: TripBasicsProps) {
   const [confirmSegment, setConfirmSegment] = useState<number | null>(null);
   const [segmentError, setSegmentError] = useState("");
   // 예약 정보로 만든 여행은 비행 구간(경유·다구간)을 구간마다 보여 주고, flight_info 요약은 쓰지 않는다.
@@ -356,6 +382,7 @@ function TripBasics({ trip, items, onAdd, onReservation, onDeleteSegment }: Trip
                     hotel.nights ? ` · ${hotel.nights}박` : ""
                   }`}
                   address={hotel.address}
+                  onEdit={onEditHotel && (() => onEditHotel(hotel))}
                 />
               ))}
             {hotels.map((hotel) => (
@@ -568,6 +595,7 @@ export default function TripDetailPage() {
   const [panel, setPanel] = useState<Panel>(null);
   const [hotelDelete, setHotelDelete] = useState<ItineraryItem | null>(null);
   const [editing, setEditing] = useState<ItineraryItem | null>(null);
+  const [editingHotel, setEditingHotel] = useState<Hotel | null>(null);
   // AI 대화는 창을 닫았다 열어도 이어진다(이 여행 화면에 있는 동안).
   const [aiMessages, setAiMessages] = useState<AiMessage[]>([]);
   useEffect(() => setAiMessages([]), [tripId]);
@@ -666,6 +694,34 @@ export default function TripDetailPage() {
   };
   const cancelHotelDelete = useCallback(() => setHotelDelete(null), []);
   const closeEdit = useCallback(() => setEditing(null), []);
+  const closeHotelEdit = useCallback(() => setEditingHotel(null), []);
+
+  // 등록 숙소 카드의 연필: 카드는 숙소명과 숙박 기간으로 숙소에 이어진다.
+  const onEdit = (item: ItineraryItem) => {
+    if (!isRegisteredHotelCard(item)) {
+      setEditing(item);
+      return;
+    }
+    const hotel = trip?.hotels.find(
+      (candidate) =>
+        candidate.name === item.title && candidate.check_in <= item.day && item.day <= (candidate.check_out ?? trip.end_date),
+    );
+    if (hotel) setEditingHotel(hotel);
+    else setRouteError("이 숙소 카드의 등록 숙소 정보를 찾을 수 없어요.");
+  };
+  // 숙소 수정의 도착 예정 시간은 그 숙소 체크인 카드의 시간이다.
+  const hotelCheckInCard = (hotel: Hotel) =>
+    (items ?? []).find(
+      (item) =>
+        isRegisteredHotelCard(item) && item.title === hotel.name && item.day === hotel.check_in && item.time_label === "체크인",
+    ) ?? null;
+
+  // 숙소 수정 저장: 숙소 카드가 같은 자리에서 바뀌고, 요약 카드(숙소)도 바뀐다.
+  const onHotelSaved = (result: ItineraryResponse & { trip: Trip }) => {
+    setItems(result.items);
+    setTrip(result.trip);
+    setEditingHotel(null);
+  };
 
   // 카드 수정 저장: 그 카드만 새 값으로 바꾼다(지도 핀도 새 위치로).
   const onItemSaved = (updated: ItineraryItem) => {
@@ -795,6 +851,7 @@ export default function TripDetailPage() {
               onReservation={
                 reservationEnabled && items !== null ? (kind, editFlight = false) => setReservation({ kind, editFlight }) : undefined
               }
+              onEditHotel={items === null ? undefined : setEditingHotel}
               onDeleteSegment={async (order) => {
                 const result = await deleteFlightSegment(trip.id, order);
                 setTrip(result.trip);
@@ -829,7 +886,7 @@ export default function TripDetailPage() {
                   numbers={numbers}
                   onReorder={onReorder}
                   onRemove={onRemove}
-                  onEdit={setEditing}
+                  onEdit={onEdit}
                   legs={legs}
                   legsLoading={legsLoading}
                 />
@@ -854,6 +911,16 @@ export default function TripDetailPage() {
       )}
       {editing && (
         <EditItemDrawer item={editing} trip={trip} dates={dates} onClose={closeEdit} onSaved={onItemSaved} />
+      )}
+      {editingHotel && (
+        <EditHotelDrawer
+          hotel={editingHotel}
+          checkInCard={hotelCheckInCard(editingHotel)}
+          trip={trip}
+          dates={dates}
+          onClose={closeHotelEdit}
+          onSaved={onHotelSaved}
+        />
       )}
       {hotelDelete && (
         <HotelDeleteDialog

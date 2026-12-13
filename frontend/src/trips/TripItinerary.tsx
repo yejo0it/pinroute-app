@@ -43,11 +43,14 @@ interface ItineraryCardProps {
   leg?: ReactNode;
 }
 
-/** 수정할 수 있는 카드 (등록 정보에서 만든 항공·숙소 카드는 등록 정보·AI로 관리한다) */
-export const canEditItem = (item: ItineraryItem) => item.source !== "auto";
+/** 등록 숙소(새 여행 만들기·예약 정보·숙소 추가)에서 만든 숙소 카드: 숙소 수정 화면으로 고친다. */
+export const isRegisteredHotelCard = (item: ItineraryItem) => item.source === "auto" && item.kind === "hotel";
+
+/** 수정할 수 있는 카드 (등록 정보에서 만든 항공 카드는 등록 정보·AI로 관리한다) */
+export const canEditItem = (item: ItineraryItem) => item.source !== "auto" || isRegisteredHotelCard(item);
 
 /** 장소를 다시 검색해 바꿀 수 있는 카드 (직접·AI로 추가한 장소. 항공편은 시간만 바꾼다) */
-export const canResearchPlace = (item: ItineraryItem) => canEditItem(item) && item.kind !== "flight";
+export const canResearchPlace = (item: ItineraryItem) => item.source !== "auto" && item.kind !== "flight";
 
 /** 일정 카드: 타임라인 점, 드래그 손잡이, 이름 + 순서 번호, 주소, 전화·영업시간, 수정(연필)·삭제(x) */
 function ItineraryCard({ item, first, last, numbers, onRemove, onEdit, leg }: ItineraryCardProps) {

@@ -488,6 +488,73 @@ class ItineraryItemView(APIView):
         return Response({"trip": trip_data, "removed_ids": [item_id, *other_ids]})
 
 
+class HotelEditSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        max_length=150, required=False, error_messages={"blank": "숙소명을 입력해 주세요."}
+    )
+    address = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    # 장소를 다시 검색해 고른 경우(이름·주소·좌표·전화번호를 그 장소로 바꾼다)
+    place_id = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    session_token = serializers.CharField(required=False, allow_blank=True, default="")
+    # 숙소 도착 예정 시간(체크인 카드 시간). 빈 값·null이면 시간 미정.
+    arrival_time = serializers.RegexField(TIME_PATTERN, required=False, allow_blank=True, allow_null=True)
+
+
+class TripHotelView(APIView):
+    """
+    `PATCH /trips/{id}/hotels/{hotel_id}/` 등록 숙소(새 여행 만들기·예약 정보·숙소 추가로 등록한 숙소) 수정.
+    - 숙소명·주소를 고치거나, 장소를 다시 검색해 고르면(place_id) 이름·주소·좌표·전화번호를 그 장소로 바꾼다.
+    - arrival_time: 도착 예정 시간. 그 숙소의 체크인 카드 시간만 바꾸고, 예약서의 체크인·체크아웃 시각은 그대로 둔다.
+    - 날짜는 바꾸지 않는다. 숙소의 카드(체크인·숙박·체크아웃)는 같은 날·같은 순서에서 새 값으로 바뀐다.
+    요약 카드도 바뀌므로 일정과 함께 바뀐 여행을 돌려준다.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def patch(self, request, pk, hotel_id):
+        trip = accessible_trip(request, pk)
+        hotel = get_object_or_404(trip.hotels.select_for_update(), pk=hotel_id)
+        serializer = HotelEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        cards = list(registration.hotel_card_items(trip, hotel))  # 이름을 바꾸기 전에 찾아 둔다.
+        check_in_card = next(
+            (card for card in cards if card.time_label == "체크인" and card.day == hotel.check_in), None
+        )
+        if "arrival_time" in data and check_in_card is None:
+            return Response(
+                {"arrival_time": ["경로에 이 숙소의 체크인 카드가 없어 도착 예정 시간을 저장할 수 없어요."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if data["place_id"]:
+            try:
+                detail = places.place_details(data["place_id"], data["session_token"])
+            except places.PlacesError as exc:
+                return Response({"detail": str(exc)}, status=exc.status_code)
+            hotel.name = (detail.get("name") or hotel.name)[:150]
+            hotel.address = (detail.get("address") or "")[:255]
+            hotel.place_id = data["place_id"]
+            hotel.latitude, hotel.longitude = detail.get("latitude"), detail.get("longitude")
+            hotel.phone = (detail.get("phone") or "")[:40]
+        elif "address" in data:
+            hotel.address = data["address"]  # 주소 글자만 고치면 좌표(지도 위치)는 그대로다.
+        if "name" in data:
+            hotel.name = data["name"]
+        hotel.save()
+        registration.apply_hotel_to_cards(hotel, cards)
+        if "arrival_time" in data:
+            check_in_card.time = dtime.fromisoformat(data["arrival_time"]) if data["arrival_time"] else None
+            check_in_card.save(update_fields=["time", "updated_at"])
+        clear_expected_arrival(trip, {card.day for card in cards})
+
+        response = itinerary_response(trip)
+        response.data["trip"] = TripSerializer(Trip.objects.get(pk=trip.pk), context={"request": request}).data
+        return response
+
+
 class PackingNoteView(APIView):
     """짐싸기 노트 준비물. 처음 열 때 기본 준비물을 한 번 넣고, 그 뒤로는 사용자가 더하고 지운다."""
 
