@@ -7,6 +7,9 @@
 3. 대중교통 정보가 없으면 자동차(택시) 이동 시간, 그것도 없으면 도보, 모두 없으면 '경로 없음'
 이동 시간·노선은 Google·NAVITIME이 돌려준 값만 쓰고, 정보가 없으면 만들어 채우지 않는다.
 
+출발 시각: 일반 일정은 정한 시간(또는 예상 도착) + 체류 시간이다. 등록된 가는 편 항공편 다음 구간은 도착 공항의 현지 도착 일시다
+(카드의 time은 출발 공항 기준 출발 시각이라 쓰지 않는다). 도착 일시를 모르면 출발 시각으로 대신하지 않고 '시각 모름'으로 둔다.
+
 비용·약관: 구간 결과는 DB에 저장하지 않고 서버 메모리에 짧게(ROUTES_CACHE_TTL_SECONDS) 캐시한다. 호출 수는 기존 한도
 (Google 요소 수·NAVITIME 호출 수)를 함께 쓰며, 한도에 닿으면 남은 구간은 도보/자동차 또는 '경로 없음'으로 보인다.
 """
@@ -279,27 +282,32 @@ def parse_google_transit(payload, tz, depart_minute, with_times):
 # --------------------------------------------------------------------------- #
 
 
-def _cache_key(origin, destination, minute, with_times):
-    bucket = "x" if minute is None else str(minute // 30 * 30)
+def _cache_key(origin, destination, minute, with_times, exact_day=None):
+    """exact_day: 정확한 출발 일시로 찾는 구간(항공편 도착 직후)의 날짜. 날짜·분이 바뀌면 다른 키가 되어 다시 찾는다."""
+    if exact_day is not None:
+        bucket = f"{exact_day.isoformat()}T{minute}"
+    else:
+        bucket = "x" if minute is None else str(minute // 30 * 30)
     return f"leg:{origin[0]:.5f},{origin[1]:.5f}:{destination[0]:.5f},{destination[1]:.5f}:{bucket}:{int(with_times)}"
 
 
-def build_leg(origin, destination, day, minute, budget, transit_budget):
+def build_leg(origin, destination, day, minute, budget, transit_budget, exact=False):
     """
     origin→destination 구간의 이동 정보(수단·소요·단계). 계산할 수 없으면 None(지원 지역 밖·같은 지점).
     경로를 찾지 못하면 {"status": "not_found"}.
     minute: 출발 시각(분). 모르면 None이며, 단계별 시각은 비운다.
+    exact: day·minute를 30분 단위로 묶지 않고 그대로 쓴다(항공편 도착 일시).
     """
     country = routes.service_area(origin)
     if country is None or routes.service_area(destination) is None or origin == destination:
         return None
     with_times = minute is not None
-    key = _cache_key(origin, destination, minute, with_times)
+    key = _cache_key(origin, destination, minute, with_times, day if exact else None)
     hit = cache.get(key)
     if hit is not None:
         return hit
     depart = minute if minute is not None else DEFAULT_DEPART_MIN
-    leg = _compute(origin, destination, day, depart, with_times, country, budget, transit_budget)
+    leg = _compute(origin, destination, day, depart, with_times, country, budget, transit_budget, exact)
     cache.set(key, leg, settings.ROUTES_CACHE_TTL_SECONDS)
     return leg
 
@@ -312,7 +320,7 @@ def _matrix_leg(origin, destination, mode, budget):
     return result.get((0, 1))
 
 
-def _compute(origin, destination, day, depart, with_times, country, budget, transit_budget):
+def _compute(origin, destination, day, depart, with_times, country, budget, transit_budget, exact=False):
     walk = _matrix_leg(origin, destination, "WALK", budget)
     if walk and walk.seconds <= WALK_ONLY_MAX_MIN * 60:
         minutes = max(1, round(walk.seconds / 60))
@@ -321,7 +329,7 @@ def _compute(origin, destination, day, depart, with_times, country, budget, tran
 
     route = None
     if country == "JP":
-        route = _navitime_route(origin, destination, day, depart, with_times, transit_budget)
+        route = _navitime_route(origin, destination, day, depart, with_times, transit_budget, exact)
     else:
         route = _google_transit(origin, destination, day, depart, with_times, country, budget)
     if route:
@@ -341,7 +349,7 @@ def _compute(origin, destination, day, depart, with_times, country, budget, tran
     return {"status": NOT_FOUND, "mode": "transit", "total_minutes": 0, "fare_label": None, "steps": []}
 
 
-def _navitime_route(origin, destination, day, depart, with_times, transit_budget):
+def _navitime_route(origin, destination, day, depart, with_times, transit_budget, exact=False):
     """NAVITIME 대중교통 경로 한 건(월 호출 한도·응답 헤더의 남은 횟수를 지킨다). 정보가 없으면 None."""
     if not navitime.enabled():
         return None
@@ -349,7 +357,7 @@ def _navitime_route(origin, destination, day, depart, with_times, transit_budget
         transit_budget.take()
     except navitime.TransitBudgetExceeded:
         return None
-    payload, remaining = navitime._request(origin, destination, navitime.start_time_for(day, depart))
+    payload, remaining = navitime._request(origin, destination, navitime.start_time_for(day, depart, exact))
     if remaining is not None:
         cache.set("navitime:remaining", remaining, 60 * 60 * 24)
     return parse_navitime(payload, with_times) if payload else None
@@ -378,10 +386,45 @@ def _departure_minute(item):
     return None
 
 
-def day_legs(items, day, user_id=None):
+def _stamp(value):
+    """
+    flight_info의 일시 문자열 -> 현지 datetime. 시각이 없는 값('YYYY-MM-DD')이나 빈 값이면 None.
+    입력한 공항 현지 시각에 서버 시간대가 붙어 저장되므로(+09:00), 시간대를 바꾸지 않고 적힌 날짜·시각만 읽는다.
+    """
+    try:
+        return datetime.strptime((value or "")[:16], "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return None
+
+
+def outbound_arrivals(trip, items):
+    """
+    등록된 가는 편 항공편 카드 -> 도착 공항의 현지 도착 일시: {카드 id: datetime 또는 None(도착 일시를 모름)}.
+    카드에 복사해 두지 않고 매번 등록 정보에서 읽으므로 항공편을 고치면 바로 반영된다. 오는 편·직접 추가한 항공편 카드는 넣지 않는다.
+    """
+    cards = [item for item in items if item.kind == "flight" and item.source == "auto" and item.time_label == "출국"]
+    if not cards:
+        return {}
+    segments = list(trip.flight_segments.all())
+    if not segments:
+        arrival = _stamp((trip.flight_info or {}).get("arrival_at"))
+        return {card.id: arrival for card in cards}
+    arrivals = {}
+    for card in cards:
+        # 카드 제목은 '가는 편 · KE703'이고 출발 날짜에 놓인다(구간 삭제와 같은 기준).
+        segment = next(
+            (s for s in segments if s.departure_date == card.day and card.title.endswith(f"· {s.flight_number}")), None
+        )
+        known = segment and segment.arrival_date and segment.arrival_time
+        arrivals[card.id] = datetime.combine(segment.arrival_date, segment.arrival_time) if known else None
+    return arrivals
+
+
+def day_legs(items, day, user_id=None, arrivals=None):
     """
     items: 그날 일정(순서대로). 두 번째 카드부터 '직전 카드 → 이 카드' 구간을 계산한다.
     항공편 카드 앞에는 구간이 없고, 항공편 다음 카드는 도착 공항에서 출발한다.
+    arrivals: 가는 편 카드의 현지 도착 일시(outbound_arrivals). 다음 날 도착하면 도착한 날짜의 시간표로 찾는다.
     돌려주는 값: [{"from_item_id", "to_item_id", "status", "mode", "total_minutes", "fare_label", "steps"}]
     (지원 지역 밖·계산할 수 없는 구간은 빠진다)
     """
@@ -400,6 +443,13 @@ def day_legs(items, day, user_id=None):
 
     def run(job):
         previous, current, origin, destination = job
+        if arrivals and previous.id in arrivals:
+            landed = arrivals[previous.id]
+            if landed is None:  # 출발 시각을 도착 시각으로 쓰지 않는다.
+                return build_leg(origin, destination, day, None, budget, transit_budget)
+            return build_leg(
+                origin, destination, landed.date(), landed.hour * 60 + landed.minute, budget, transit_budget, exact=True
+            )
         return build_leg(origin, destination, day, _departure_minute(previous), budget, transit_budget)
 
     with ThreadPoolExecutor(max_workers=4) as pool:

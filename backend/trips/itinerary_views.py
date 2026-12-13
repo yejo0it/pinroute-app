@@ -406,7 +406,7 @@ class DayLegsView(APIView):
         if not trip.start_date <= day_value <= trip.end_date:
             return Response({"day": ["여행 기간 안의 날짜를 선택해 주세요."]}, status=status.HTTP_400_BAD_REQUEST)
         items = list(trip.itinerary_items.filter(day=day_value).order_by("order", "id"))
-        return Response(legs.day_legs(items, day_value, request.user.id))
+        return Response(legs.day_legs(items, day_value, request.user.id, legs.outbound_arrivals(trip, items)))
 
 
 # 장소를 다시 검색해 바꿀 수 있는 카드 (직접·AI로 추가한 장소. 여행 등록 정보에서 만든 항공·숙소 카드는 제외)
