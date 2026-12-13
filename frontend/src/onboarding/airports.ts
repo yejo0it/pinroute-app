@@ -1,6 +1,7 @@
 /**
  * 출국·귀국 공항 자동완성 검색. 국내 출발 공항과 여행지 도시의 주요 공항을 담는다.
- * 공항 목록은 src/data/airports.json에 있다(이 목록이 원본, 공항을 추가할 때는 그 파일을 고친다).
+ * 공항 목록은 src/data/airports.json에 있다. 원본은 backend/data/airports.json이고(백엔드도 예약 확인서의 공항 이름을
+ * 코드로 바꿀 때 같은 규칙으로 쓴다), 공항을 추가할 때는 원본을 고친 뒤 python scripts/generate_airports.py로 만든다.
  * 목록에 있는 공항만 선택할 수 있다(직접 입력 불가).
  */
 
