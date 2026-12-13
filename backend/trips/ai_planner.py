@@ -227,14 +227,14 @@ def flight_summary(flight):
     if not flight:
         return "미등록"
 
-    def leg(prefix, label, at_key):
+    def leg(prefix, label, *at_keys):
         dep = (flight.get(f"{prefix}departure_airport") or {}).get("name") or "?"
         arr = (flight.get(f"{prefix}arrival_airport") or {}).get("name") or "?"
         parts = [f"{dep} → {arr}", flight.get(f"{prefix}airline") or "", flight.get(f"{prefix}flight_number") or ""]
-        when = flight.get(at_key) or ""
+        when = next((flight[key] for key in at_keys if flight.get(key)), "")
         return f"{label} " + " ".join(part for part in parts if part) + (f" ({when})" if when else "")
 
-    return leg("", "가는 편", "departure_at") + " / " + leg("return_", "오는 편", "return_arrival_at")
+    return leg("", "가는 편", "departure_at") + " / " + leg("return_", "오는 편", "return_arrival_at", "return_departure_at")
 
 
 def trip_context(trip, days, items_by_day, draft=None):

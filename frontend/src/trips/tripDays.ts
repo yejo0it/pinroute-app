@@ -68,11 +68,13 @@ const hotelCard = (hotel: Hotel, day: string, label: string, subtitle = ""): Iti
 /** 공항 이름이 없는 구간: 앱 공항 목록의 이름, 없으면 코드 */
 const airportName = (code: string) => findAirport(code, "")?.name ?? code;
 
+/** 항공편 카드의 도착 표시: "도착 10:00", 출발과 다른 날이면 날짜도 함께. 시각을 모르면 빈 문자열 */
+const arrivalText = (departureDay: string, arrivalDay: string | null, arrivalTime: string | null) =>
+  arrivalTime ? `도착 ${arrivalDay && arrivalDay !== departureDay ? `${formatShortDot(arrivalDay)} ` : ""}${arrivalTime}` : "";
+
 export const segmentCard = (segment: FlightSegmentInfo): ItineraryCardInput => {
   const outbound = segment.direction === "outbound";
-  const arrival =
-    segment.arrival_time &&
-    `도착 ${segment.arrival_date && segment.arrival_date !== segment.departure_date ? `${formatShortDot(segment.arrival_date)} ` : ""}${segment.arrival_time}`;
+  const arrival = arrivalText(segment.departure_date, segment.arrival_date, segment.arrival_time);
   return {
     day: segment.departure_date,
     kind: "flight",
@@ -92,7 +94,9 @@ export function initialCards(trip: Trip): ItineraryCardInput[] {
   const segments = trip.flight_segments ?? [];
   const flight = segments.length > 0 ? null : trip.flight_info;
   const departureDate = flight?.departure_at?.slice(0, 10) || trip.start_date;
-  const returnDate = flight?.return_arrival_at?.slice(0, 10) || trip.end_date;
+  // 오는 편은 출발 일시를 알면 출발 기준으로 놓고, 모르면(도착 일시만 등록) 도착 기준으로 놓는다.
+  const returnDeparture = flight?.return_departure_at?.slice(11, 16) ? flight.return_departure_at : null;
+  const returnDate = (returnDeparture ?? flight?.return_arrival_at)?.slice(0, 10) || trip.end_date;
   const hotels = [...trip.hotels].sort((a, b) => a.check_in.localeCompare(b.check_in));
   const cards: ItineraryCardInput[] = [];
 
@@ -112,7 +116,7 @@ export function initialCards(trip: Trip): ItineraryCardInput[] {
         title: `가는 편${flight.flight_number ? ` · ${flight.flight_number}` : ""}`,
         time: flight.departure_at?.slice(11, 16) ?? "",
         time_label: "출국",
-        subtitle: "",
+        subtitle: arrivalText(day, flight.arrival_at?.slice(0, 10) ?? null, flight.arrival_at?.slice(11, 16) ?? null),
         stops: [airportStop(flight.departure_airport, "출발"), airportStop(flight.arrival_airport, "도착")],
       });
     }
@@ -134,9 +138,11 @@ export function initialCards(trip: Trip): ItineraryCardInput[] {
         day,
         kind: "flight",
         title: `오는 편${flight.return_flight_number ? ` · ${flight.return_flight_number}` : ""}`,
-        time: flight.return_arrival_at?.slice(11, 16) ?? "",
+        time: (returnDeparture ?? flight.return_arrival_at)?.slice(11, 16) ?? "",
         time_label: "귀국",
-        subtitle: "",
+        subtitle: returnDeparture
+          ? arrivalText(day, flight.return_arrival_at?.slice(0, 10) ?? null, flight.return_arrival_at?.slice(11, 16) ?? null)
+          : "",
         stops: [
           airportStop(flight.return_departure_airport, "출발"),
           airportStop(flight.return_arrival_airport, "도착"),

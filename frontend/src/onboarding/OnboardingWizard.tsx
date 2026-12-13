@@ -29,6 +29,7 @@ import {
   POPOVER_CLASS,
   PickerButton,
   TimeColumns,
+  TimeField,
   useOutsideClose,
   type TimePart,
 } from "../components/pickers";
@@ -100,13 +101,15 @@ const INITIAL_DATA: OnboardingData = {
   departureAirport: EMPTY_AIRPORT,
   arrivalAirport: EMPTY_AIRPORT,
   departureAt: "",
+  arrivalTime: "",
+  arrivalNextDay: false,
   sameReturnAirline: true, // 귀국 항공사 동일
   returnAirline: "",
   returnAirlineCode: "",
   returnFlightNumber: "",
   returnDepartureAirport: EMPTY_AIRPORT,
   returnArrivalAirport: EMPTY_AIRPORT,
-  returnArrivalAt: "",
+  returnDepartureAt: "",
   startDate: "",
   endDate: "",
   // Step 3
@@ -125,6 +128,20 @@ export function useOnboarding(): OnboardingContextValue {
 
 /** datetime-local("2026-09-01T10:30") -> "2026-09-01" */
 const toDate = (value: string) => (value ? value.slice(0, 10) : "");
+
+/** 가는 편 도착 일시: 출발일(다음 날 도착이면 그다음 날) + 도착 시각. 출발 일시나 도착 시각이 없으면 빈 문자열 */
+const outboundArrivalAt = (data: OnboardingData) => {
+  const date = fromISODate(toDate(data.departureAt));
+  if (!date || !data.arrivalTime) return "";
+  if (data.arrivalNextDay) date.setDate(date.getDate() + 1);
+  return `${toISODate(date)}T${data.arrivalTime}`;
+};
+
+/** 도착이 출발보다 빠르게 보이는 경우의 안내(시차 때문일 수 있어 막지 않는다. 예약 정보 확인과 같은 기준) */
+const arrivalNotice = (departure: string, arrival: string) =>
+  departure && arrival && arrival < departure
+    ? "도착이 출발보다 빨라요. 시차 때문이 아니라면 날짜와 시각을 확인해 주세요."
+    : "";
 
 /** '귀국 항공사 동일'이 켜져 있으면 출국 항공사를 그대로 쓴다. */
 export function returnAirlineOf(data: OnboardingData): AirlineSelection {
@@ -163,7 +180,7 @@ export function buildTripPayload(data: OnboardingData): TripPayload {
       }))
       .filter((dest) => dest.city),
     start_date: usesFlight ? toDate(data.departureAt) : data.startDate,
-    end_date: usesFlight ? toDate(data.returnArrivalAt) : data.endDate,
+    end_date: usesFlight ? toDate(data.returnDepartureAt) : data.endDate,
     date_source: usesFlight ? "flight" : "manual",
     flight_info: usesFlight
       ? {
@@ -171,6 +188,7 @@ export function buildTripPayload(data: OnboardingData): TripPayload {
           // IATA 코드와 번호를 합쳐 "KE001" 형태로 보낸다.
           flight_number: data.airlineCode + data.flightNumber.trim(),
           departure_at: data.departureAt,
+          arrival_at: outboundArrivalAt(data) || null,
           departure_airport: airportPayload(data.departureAirport),
           arrival_airport: airportPayload(data.arrivalAirport),
           return_departure_airport: airportPayload(data.returnDepartureAirport),
@@ -178,7 +196,7 @@ export function buildTripPayload(data: OnboardingData): TripPayload {
           return_airline: returnAirlineOf(data).name,
           return_flight_number:
             returnAirlineOf(data).code + data.returnFlightNumber.trim(),
-          return_arrival_at: data.returnArrivalAt,
+          return_departure_at: data.returnDepartureAt,
         }
       : null,
     hotels: [],
@@ -263,14 +281,11 @@ function validateStep(step: number, data: OnboardingData): OnboardingErrors {
           errors[field] = "공항은 검색 목록에서 선택해 주세요.";
         }
       });
-      if (!data.departureAt) errors.departureAt = "출국 일시를 선택해 주세요.";
-      if (!data.returnArrivalAt) errors.returnArrivalAt = "귀국 일시를 선택해 주세요.";
-      if (
-        data.departureAt &&
-        data.returnArrivalAt &&
-        data.returnArrivalAt < data.departureAt
-      ) {
-        errors.returnArrivalAt = "귀국은 출국 이후여야 합니다.";
+      if (!data.departureAt) errors.departureAt = "가는 편 출발 일시를 선택해 주세요.";
+      if (!data.returnDepartureAt) errors.returnDepartureAt = "오는 편 출발 일시를 선택해 주세요.";
+      // 오는 편은 여행지에서 출발하므로 가는 편이 도착한 뒤여야 한다(도착 시각을 모르면 출발 일시 기준).
+      else if (data.departureAt && data.returnDepartureAt < (outboundArrivalAt(data) || data.departureAt)) {
+        errors.returnDepartureAt = "오는 편 출발은 가는 편 이후여야 합니다.";
       }
     } else {
       if (!data.startDate) errors.startDate = "시작일을 선택해 주세요.";
@@ -509,7 +524,7 @@ const DATE_MODES: { key: DateMode; label: string }[] = [
 ];
 
 /**
- * 출국·귀국 일시. '날짜만 등록'·'숙박 기간'과 같은 버튼 + 달력 팝오버이고, 팝오버 안에서 시·분까지 고른다.
+ * 항공편 출발·도착 일시. '날짜만 등록'·'숙박 기간'과 같은 버튼 + 달력 팝오버이고, 팝오버 안에서 시·분까지 고른다.
  * 날짜를 고르면 열어 둔 채 시각을 고르게 하고(기본 09:00), 분까지 고르면 닫는다. 값은 "YYYY-MM-DDTHH:mm".
  */
 interface DateTimeFieldProps {
@@ -580,6 +595,73 @@ function DateTimeField({ value, onChange, minDate, error, ariaLabel }: DateTimeF
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+interface FlightTimeOptionProps {
+  /** 접혀 있을 때 버튼 문구 */
+  addLabel: string;
+  label: string;
+  ariaLabel: string;
+  time: string;
+  /** 날짜를 하루 옮기는 체크박스 */
+  shifted: boolean;
+  shiftLabel: string;
+  error?: string;
+  /** 출발·도착 일시를 합쳐 시간 순서가 뒤바뀌어 보이면 안내한다(시차일 수 있어 막지 않는다). */
+  notice?: string;
+  onTimeChange: (time: string) => void;
+  onShiftChange: (shifted: boolean) => void;
+}
+
+/**
+ * 선택 입력인 항공편 시각: 처음엔 "추가" 버튼으로 접어 두고, 펼치면 시각과
+ * 날짜를 하루 옮기는 체크박스만 받는다(날짜는 같은 편의 다른 일시에서 정한다).
+ */
+function FlightTimeOption({
+  addLabel,
+  label,
+  ariaLabel,
+  time,
+  shifted,
+  shiftLabel,
+  error,
+  notice,
+  onTimeChange,
+  onShiftChange,
+}: FlightTimeOptionProps) {
+  const [open, setOpen] = useState(Boolean(time));
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:text-indigo-700"
+      >
+        <i className="fas fa-plus text-xs" aria-hidden="true" />
+        {addLabel}
+      </button>
+    );
+  }
+  return (
+    // Field는 <label>이라 안의 체크박스 문구를 눌러도 시각 선택이 열린다. 같은 모양의 div로 둔다.
+    <div>
+      <span className="mb-1.5 block text-sm font-medium text-slate-700">{label}</span>
+      <div className="grid grid-cols-2 items-center gap-3">
+        <TimeField value={time} onChange={onTimeChange} ariaLabel={ariaLabel} optional />
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+          <input
+            type="checkbox"
+            checked={shifted}
+            onChange={(event) => onShiftChange(event.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-200"
+          />
+          {shiftLabel}
+        </label>
+      </div>
+      {error && <span className="mt-1 block text-xs text-rose-600">{error}</span>}
+      {notice && !error && <span className="mt-1 block text-xs text-amber-600">{notice}</span>}
     </div>
   );
 }
@@ -672,14 +754,31 @@ function StepFlight() {
                 onChange={(value) => update({ arrivalAirport: value })}
               />
             </div>
-            <Field label="출국 일시" error={errors.departureAt}>
+            <Field label="출발 일시 (현지)" error={errors.departureAt}>
               <DateTimeField
                 value={data.departureAt}
                 error={errors.departureAt}
-                ariaLabel="출국 일시"
+                ariaLabel="가는 편 출발 일시"
                 onChange={(value) => update({ departureAt: value })}
               />
             </Field>
+            <FlightTimeOption
+              addLabel="도착 시각 추가 (선택)"
+              label="도착 시각 (현지)"
+              ariaLabel="가는 편 도착 시각"
+              time={data.arrivalTime}
+              shifted={data.arrivalNextDay}
+              shiftLabel="다음 날 도착"
+              notice={arrivalNotice(data.departureAt, outboundArrivalAt(data))}
+              // 출발 시각보다 이른 시각이면 밤 비행으로 보고 '다음 날 도착'을 켜 준다(직접 끌 수 있다).
+              onTimeChange={(time) =>
+                update({
+                  arrivalTime: time,
+                  arrivalNextDay: Boolean(time) && time < data.departureAt.slice(11, 16),
+                })
+              }
+              onShiftChange={(checked) => update({ arrivalNextDay: checked })}
+            />
           </section>
 
           <section className="space-y-3 border-t border-slate-100 pt-5">
@@ -735,13 +834,13 @@ function StepFlight() {
                 onChange={(value) => update({ returnArrivalAirport: value })}
               />
             </div>
-            <Field label="귀국 일시" error={errors.returnArrivalAt}>
+            <Field label="출발 일시 (현지)" error={errors.returnDepartureAt}>
               <DateTimeField
-                value={data.returnArrivalAt}
-                error={errors.returnArrivalAt}
-                minDate={data.departureAt ? data.departureAt.slice(0, 10) : undefined}
-                ariaLabel="귀국 일시"
-                onChange={(value) => update({ returnArrivalAt: value })}
+                value={data.returnDepartureAt}
+                error={errors.returnDepartureAt}
+                minDate={toDate(data.departureAt) || undefined}
+                ariaLabel="오는 편 출발 일시"
+                onChange={(value) => update({ returnDepartureAt: value })}
               />
             </Field>
           </section>
@@ -1187,9 +1286,9 @@ export default function OnboardingWizard({ onComplete, onClose }: OnboardingWiza
   const tripRange = useMemo<TripRange>(
     () =>
       data.dateMode === "flight"
-        ? { start: toDate(data.departureAt), end: toDate(data.returnArrivalAt) }
+        ? { start: toDate(data.departureAt), end: toDate(data.returnDepartureAt) }
         : { start: data.startDate, end: data.endDate },
-    [data.dateMode, data.departureAt, data.returnArrivalAt, data.startDate, data.endDate],
+    [data.dateMode, data.departureAt, data.returnDepartureAt, data.startDate, data.endDate],
   );
 
   const submit = async () => {
