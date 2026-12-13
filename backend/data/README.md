@@ -8,12 +8,13 @@
 | `city_candidates.csv` | 도시 추가 검수 기록 (Wikidata 후보) | `scripts/apply_city_candidates.py` | — |
 | `currencies.json` | 통화 표시 정보, 나라별 현지 통화 (환율 위젯) | `trips/travel_info.py`, `trips/cities.py` | — |
 | `airlines.csv` | 항공사 목록 | `python manage.py import_airlines` (DB) | `python scripts/generate_airlines.py` → `frontend/src/data/airlines.json` |
+| `airports.json` | 공항 목록 (코드, 이름, 도시, 좌표, 예약 확인서용 별칭) | `trips/reservations/parsing/airports.py` (예약 확인서 공항 이름 → 코드) | `python scripts/generate_airports.py` → `frontend/src/data/airports.json` |
 | `airline_names_en.json` | 주요 항공사 영문명 (IATA 코드 → 영문명) | — | `generate_airlines.py`가 함께 읽음 |
 | `station_names_ja_ko.json` | 일본 역 이름 일본어·한국어 + 좌표 (Wikidata, 8,035건) | `trips/station_names.py` (이동 구간 안내) | — |
 | `station_name_overrides.json` | 직접 확인한 한국어 역 이름 (NAVITIME node_id 기준, Wikidata보다 우선) | `trips/station_names.py` | — |
 
 - 백엔드는 데이터 파일을 처음 한 번만 읽어 메모리에 둡니다(`trips/reference_data.py`). 파일을 고치면 **백엔드를 다시 시작**해야 반영됩니다.
-- 프론트 생성 파일이 원본과 같은지는 `--check`로 확인합니다 (`python scripts/generate_cities.py --check`, `python scripts/generate_airlines.py --check`).
+- 프론트 생성 파일이 원본과 같은지는 `--check`로 확인합니다 (`python scripts/generate_cities.py --check`, `python scripts/generate_airlines.py --check`, `python scripts/generate_airports.py --check`).
 - 도시 데이터 출처: Wikidata (CC0). 갱신 순서는 `scripts/fetch_city_candidates.py` → 검수 → `scripts/apply_city_candidates.py` → `scripts/generate_cities.py`.
 
 ## station_names_ja_ko.json (일본 역 이름 일본어·한국어)

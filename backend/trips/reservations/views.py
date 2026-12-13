@@ -3,6 +3,8 @@
 
 - POST /api/v1/reservations/analyze/   multipart(file 또는 이미지 files 여러 장, type=flight|hotel)
                                        -> 추출·정규화·검증한 예약 정보 + notices(읽지 못한·중복된 이미지 안내)
+                                       텍스트 PDF는 먼저 규칙으로 읽고(parsing), 확실할 때만 AI를 부르지 않는다
+                                       (parser=rule). 불확실하거나 이미지·스캔 PDF면 기존 AI 분석이다(parser=ai).
 - POST /api/v1/reservations/validate/  사용자가 고친 예약 정보를 같은 방식으로 검증(모델 호출 없음)
 둘 다 검증된 '예약 정보 객체'를 같은 모양({kind, document, valid, errors, warnings})으로 돌려준다.
 여행·항공편·숙소에는 아무것도 저장하지 않고, 업로드 파일도 저장하지 않는다. 문서 내용·파일 이름은 기록하지 않는다.
@@ -10,6 +12,7 @@
 """
 
 import logging
+import time
 
 from django.conf import settings
 from django.http import Http404
@@ -21,7 +24,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
-from . import extract, files, merge, validate
+from . import extract, files, merge, parsing, validate
 from . import trips as reservation_trips
 from . import attach
 from .schemas import KIND_LABELS, KINDS
@@ -129,6 +132,19 @@ class AnalyzeView(ReservationView):
                 body["file_index"] = exc.index
             return Response(body, status=status.HTTP_400_BAD_REQUEST)
 
+        notices = [
+            f"{index + 1}번째 이미지는 앞의 이미지와 같은 파일이라 한 번만 읽었어요."
+            for index in range(len(uploads)) if index not in indexes
+        ]
+        started = time.monotonic()
+        # 텍스트 PDF는 규칙으로 먼저 읽는다. 확실하게 읽은 경우에만 쓰고, 그때는 AI를 부르지 않아 분석 한도도 쓰지 않는다.
+        text_pdf = not isinstance(prepared, list) and prepared.method == files.PDF_TEXT
+        outcome = parsing.parse(kind, prepared.text) if text_pdf else None
+        if outcome and outcome.document:
+            result = validate.build_result(kind, outcome.document)
+            method, pages, parser = prepared.method, prepared.pages, "rule"
+            return self._respond(kind, result, method, pages, parser, None, notices, uploads, started)
+
         limited = check_limits(request, self)
         if limited:
             return limited
@@ -138,10 +154,6 @@ class AnalyzeView(ReservationView):
         except extract.ReservationAiError as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
 
-        notices = [
-            f"{index + 1}번째 이미지는 앞의 이미지와 같은 파일이라 한 번만 읽었어요."
-            for index in range(len(uploads)) if index not in indexes
-        ]
         if isinstance(prepared, list):
             raw = parsed.model_dump()
             unreadable = sorted({n for n in raw.pop("unreadable_images", []) if isinstance(n, int) and 1 <= n <= len(indexes)})
@@ -153,11 +165,18 @@ class AnalyzeView(ReservationView):
         else:
             result = validate.build_result(kind, parsed.model_dump())
             method, pages = prepared.method, prepared.pages
+        fallback = outcome.reason if outcome else None
+        return self._respond(kind, result, method, pages, "ai", fallback, notices, uploads, started)
 
+    @staticmethod
+    def _respond(kind, result, method, pages, parser, fallback, notices, uploads, started):
+        # 문서 내용·편명·예약번호는 기록하지 않는다(종류·방식·사유 코드·처리 시간만).
         logger.info(
-            "reservation analyzed kind=%s method=%s pages=%d files=%d valid=%s", kind, method, pages, len(uploads), result["valid"]
+            "reservation analyzed kind=%s method=%s parser=%s fallback=%s pages=%d files=%d valid=%s elapsed_ms=%d",
+            kind, method, parser, fallback or "-", pages, len(uploads), result["valid"],
+            round((time.monotonic() - started) * 1000),
         )
-        return Response({**result, "method": method, "pages": pages, "notices": notices})
+        return Response({**result, "method": method, "pages": pages, "parser": parser, "notices": notices})
 
 
 class ValidateView(ReservationView):

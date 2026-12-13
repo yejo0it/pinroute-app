@@ -58,7 +58,8 @@ def _directions_consistent(segments):
     return last_outbound < first_return
 
 
-def _infer_directions(document):
+def infer_directions(document):
+    """가는 편·오는 편 표시가 비었거나 앞뒤가 맞지 않으면 여행 만들기와 같은 규칙으로 다시 정한다(규칙 기반 추출도 쓴다)."""
     segments = [segment for itinerary in document["itineraries"] for segment in itinerary["segments"]]
     if not segments or _directions_consistent(segments):
         return
@@ -174,7 +175,7 @@ def _combine_flights(document):
 
     itineraries.sort(key=lambda item: min((_order(s) for s in item["segments"]), default=("9999-99-99", "99:99")))
     merged = {"itineraries": itineraries}
-    _infer_directions(merged)
+    infer_directions(merged)
 
     warnings = [
         {"path": f"itineraries.{index}.segments.{number}.{field}", "message": CONFLICT_MESSAGE}

@@ -25,7 +25,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from ..models import Hotel, ItineraryItem, Trip
-from ..reservations import extract, files, merge, validate
+from ..reservations import extract, files, merge, parsing, validate
 from ..reservations.schemas import (
     FlightDocument, FlightImagesDocument, FlightItinerary, FlightSegment, HotelDocument, HotelImagesDocument, HotelStay,
 )
@@ -867,6 +867,13 @@ class ApiTests(APITestCase):
         client_patcher = mock.patch("trips.reservations.extract.anthropic.Anthropic", return_value=self.model)
         client_patcher.start()
         self.addCleanup(client_patcher.stop)
+        # 이 묶음은 AI 분석 경로를 확인한다. 샘플 문서를 규칙 기반 추출이 읽지 못한 것으로 두어 AI로 넘긴다
+        # (규칙 기반 추출 경로는 test_reservation_parsing에서 확인한다).
+        rule_patcher = mock.patch(
+            "trips.reservations.views.parsing.parse", return_value=parsing.ParseOutcome(None, "test_fallback")
+        )
+        rule_patcher.start()
+        self.addCleanup(rule_patcher.stop)
 
     def analyze(self, data=None, kind="flight", name="ticket.pdf"):
         body = {"type": kind, "file": upload(data if data is not None else text_pdf(FLIGHT_LINES), name)}
