@@ -202,6 +202,7 @@ function TripBasics({ trip, items, onAdd, onReservation, onDeleteSegment }: Trip
         flight.return_arrival_airport ||
         flight.return_airline ||
         flight.return_flight_number ||
+        flight.return_departure_at ||
         flight.return_arrival_at),
   );
   const routeItems = items ?? [];
@@ -281,8 +282,9 @@ function TripBasics({ trip, items, onAdd, onReservation, onDeleteSegment }: Trip
                 flightNumber={flight.return_flight_number}
                 from={flight.return_departure_airport}
                 to={flight.return_arrival_airport}
-                when={formatDateTime(flight.return_arrival_at)}
-                whenLabel="귀국"
+                // 직접 등록은 오는 편 출발 일시만 받는다: 도착 일시가 없으면 출발 일시를 보여 준다.
+                when={formatDateTime(flight.return_arrival_at || flight.return_departure_at)}
+                whenLabel={flight.return_arrival_at || !flight.return_departure_at ? "귀국" : "출발"}
               />
             )}
             {routeFlights.map((item) => (

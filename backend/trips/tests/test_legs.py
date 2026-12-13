@@ -3,7 +3,7 @@
 응답 해석은 실제 응답(시부야→도쿄타워, 서울 경복궁→홍대입구)을 줄인 고정 데이터로 확인한다.
 """
 
-from datetime import date, time
+from datetime import date, time, timedelta
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -14,7 +14,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from .. import legs, routes
-from ..models import ItineraryItem, Trip
+from ..models import FlightSegment, ItineraryItem, Trip
 
 User = get_user_model()
 
@@ -305,6 +305,137 @@ class DayLegsApiTests(APITestCase):
         self.assertEqual(self.get("not-a-date").status_code, status.HTTP_400_BAD_REQUEST)
         self.client.force_authenticate(User.objects.create_user(username="other@example.com"))
         self.assertEqual(self.get().status_code, status.HTTP_404_NOT_FOUND)
+
+
+NEW_CHITOSE = (42.7752, 141.6923)
+SAPPORO_HOTEL = (43.0554, 141.3410)
+INCHEON = (37.4602, 126.4407)
+TAOYUAN, TAIPEI_HOTEL = (25.0797, 121.2342), (25.0478, 121.5170)
+
+
+class FlightArrivalLegTests(APITestCase):
+    """가는 편 다음 구간은 출발 시각이 아니라 도착 공항의 현지 도착 일시로 찾는다. 외부 API 요청 값으로 확인한다."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username="arrival@example.com")
+        self.client.force_authenticate(self.user)
+        # 대표 날짜로 바뀌지 않도록 시간표를 조회할 수 있는 가까운 미래로 둔다.
+        self.day = date.today() + timedelta(days=5)
+        self.trip = Trip.objects.create(
+            owner=self.user, destinations=[{"city": "삿포로", "city_code": "sapporo"}],
+            start_date=self.day, end_date=self.day + timedelta(days=3), itinerary_initialized=True,
+        )
+
+    def segment(self, departs="07:15", arrives="10:00", arrival_day=0, **changes):
+        return FlightSegment.objects.create(**{
+            "trip": self.trip, "order": 0, "direction": "outbound", "flight_number": "KE765",
+            "departure_airport_code": "ICN", "arrival_airport_code": "CTS",
+            "departure_date": self.day, "departure_time": departs,
+            "arrival_date": self.day + timedelta(days=arrival_day), "arrival_time": arrives, **changes,
+        })
+
+    def cards(self, title="가는 편 · KE765", label="출국", source="auto", departs="07:15", start=INCHEON, airport=NEW_CHITOSE, hotel=SAPPORO_HOTEL):
+        def stop(point):
+            return {"kind": "airport", "caption": "", "label": "위치", "lat": point[0], "lng": point[1]}
+
+        flight = ItineraryItem.objects.create(trip=self.trip, day=self.day, order=0, kind="flight", source=source, title=title,
+                                              time=departs, time_label=label, stops=[stop(start), stop(airport)])
+        ItineraryItem.objects.create(trip=self.trip, day=self.day, order=1, kind="hotel", source="auto", title="숙소",
+                                     time="15:00", time_label="체크인", stops=[stop(hotel)])
+        return flight
+
+    def navitime_start(self):
+        """legs API를 부르고 NAVITIME에 보낸 start_time을 돌려준다(부르지 않았으면 None)."""
+        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k", "NAVITIME_RAPIDAPI_KEY": "k"}), \
+                mock.patch("trips.routes.travel_matrix", side_effect=walk_matrix({"WALK": 90000})), \
+                mock.patch("trips.transit._request", return_value=(NAVITIME_ROUTE, 400)) as nav:
+            self.response = self.client.get(f"/api/v1/trips/{self.trip.pk}/days/{self.day}/legs/")
+        self.assertEqual((self.response.status_code, len(self.response.data)), (200, 1))
+        if not nav.called:
+            return None
+        origin, destination, start_time = nav.call_args.args
+        self.assertEqual((origin, destination), (NEW_CHITOSE, SAPPORO_HOTEL))
+        return start_time
+
+    def test_uses_arrival_time_not_departure_time(self):
+        self.segment()
+        self.cards()
+        self.assertEqual(self.navitime_start(), f"{self.day}T10:00:00")
+        self.assertEqual(self.response.data[0]["steps"][1]["start_time"], "10:04")
+
+    def test_arrival_is_not_rounded_to_before_landing(self):
+        self.segment(arrives="10:20")
+        self.cards()
+        self.assertEqual(self.navitime_start(), f"{self.day}T10:20:00")
+
+    def test_next_day_arrival_uses_the_arrival_date(self):
+        self.segment(departs="23:30", arrives="02:10", arrival_day=1)
+        self.cards(departs="23:30")
+        self.assertEqual(self.navitime_start(), f"{self.day + timedelta(days=1)}T02:10:00")
+
+    def test_changed_arrival_is_searched_again(self):
+        segment = self.segment()
+        self.cards()
+        self.assertEqual(self.navitime_start(), f"{self.day}T10:00:00")
+        self.assertIsNone(self.navitime_start())  # 같은 도착 일시는 캐시를 쓴다
+        segment.arrival_time = "10:10"  # 같은 30분 안의 변경
+        segment.save()
+        self.assertEqual(self.navitime_start(), f"{self.day}T10:10:00")
+        segment.arrival_date = self.day + timedelta(days=1)  # 날짜만 변경
+        segment.save()
+        self.assertEqual(self.navitime_start(), f"{self.day + timedelta(days=1)}T10:10:00")
+
+    def test_missing_arrival_is_not_replaced_by_departure(self):
+        for changes in ({"arrival_time": None}, {"arrival_date": None}):
+            with self.subTest(changes=changes):
+                cache.clear()
+                FlightSegment.objects.all().delete()
+                self.trip.itinerary_items.all().delete()
+                self.segment(**changes)
+                self.cards()
+                # 시각을 모르는 일정과 같다: 대표 시각으로 노선만 찾고, 단계별 시각은 보여주지 않는다.
+                self.assertEqual(self.navitime_start(), f"{self.day}T11:00:00")
+                self.assertEqual({step.get("start_time", "") for step in self.response.data[0]["steps"]}, {""})
+
+    def test_layover_uses_the_last_flight_of_the_day(self):
+        self.segment(flight_number="KE001", arrives="08:30")
+        self.segment(order=1, flight_number="KE765", departs="09:30", arrives="11:40")
+        self.cards(departs="09:30")
+        self.assertEqual(self.navitime_start(), f"{self.day}T11:40:00")
+
+    def test_trip_without_segments_uses_flight_info(self):
+        self.cards(title="가는 편 · KE765")
+        for stamp, expected in (
+            (f"{self.day}T10:05:00+09:00", f"{self.day}T10:05:00"),  # 직접 등록 형식
+            (f"{self.day}T10:15", f"{self.day}T10:15:00"),  # AI 등록 형식
+            (f"{self.day}", f"{self.day}T11:00:00"),  # 시각을 모름
+            (None, f"{self.day}T11:00:00"),
+        ):
+            with self.subTest(stamp=stamp):
+                cache.clear()
+                self.trip.flight_info = {"flight_number": "KE765", "departure_at": f"{self.day}T07:15:00+09:00", "arrival_at": stamp}
+                self.trip.save()
+                self.assertEqual(self.navitime_start(), expected)
+
+    def test_return_and_manual_flights_keep_their_behavior(self):
+        self.segment(direction="return")
+        for options in ({"title": "오는 편 · KE765", "label": "귀국"}, {"title": "대한항공 · KE765", "label": "", "source": "manual"}):
+            with self.subTest(options=options):
+                cache.clear()
+                self.trip.itinerary_items.all().delete()
+                self.cards(**options)
+                self.assertEqual(self.navitime_start(), f"{self.day}T07:00:00")
+
+    def test_google_transit_gets_the_local_arrival_in_utc(self):
+        # 인천 09:30(UTC+9) 출발 → 타이베이 11:10(UTC+8) 도착 = 03:10Z
+        self.segment(departs="09:30", arrives="11:10", arrival_airport_code="TPE")
+        self.cards(departs="09:30", airport=TAOYUAN, hotel=TAIPEI_HOTEL)
+        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k"}), \
+                mock.patch("trips.routes.travel_matrix", side_effect=walk_matrix({"WALK": 90000})), \
+                mock.patch("trips.routes._post_directions", return_value={}) as google:
+            self.client.get(f"/api/v1/trips/{self.trip.pk}/days/{self.day}/legs/")
+        self.assertEqual(google.call_args.args[0]["departureTime"], f"{self.day}T03:10:00Z")
 
 
 class KoreanLineNameTests(SimpleTestCase):

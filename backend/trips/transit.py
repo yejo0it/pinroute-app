@@ -116,10 +116,14 @@ def _bucket(day, minute):
     return f"{daytype}-{minute // 30 * 30:04d}"
 
 
-def start_time_for(day, minute):
-    """시간표 기준 출발 시각(현지, 시간대 없는 ISO). 지난 날·먼 미래는 같은 요일의 가까운 미래 날짜를 대표로 쓴다."""
+def start_time_for(day, minute, exact=False):
+    """
+    시간표 기준 출발 시각(현지, 시간대 없는 ISO). 지난 날·먼 미래는 같은 요일의 가까운 미래 날짜를 대표로 쓴다.
+    30분 단위로 내리되, exact면 그대로 쓴다(항공편 도착 전 시각으로 찾지 않도록).
+    """
     target = routes.representative_date(day, country="JP")
-    minute = minute // 30 * 30
+    if not exact:
+        minute = minute // 30 * 30
     return datetime(target.year, target.month, target.day, minute // 60 % 24, minute % 60).isoformat()
 
 

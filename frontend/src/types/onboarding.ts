@@ -52,8 +52,12 @@ export interface OnboardingData {
   flightNumber: string;
   departureAirport: AirportDraft;
   arrivalAirport: AirportDraft;
-  /** "YYYY-MM-DDTHH:mm" */
+  /** 가는 편 출발 일시 "YYYY-MM-DDTHH:mm" (일시는 모두 그 공항의 현지 시각) */
   departureAt: string;
+  /** 가는 편 도착 시각 "HH:mm" (선택, 비어 있으면 빈 문자열). 날짜는 출발일 기준으로 정한다. */
+  arrivalTime: string;
+  /** 가는 편이 출발 다음 날 도착 */
+  arrivalNextDay: boolean;
   /** 귀국 항공사 동일 */
   sameReturnAirline: boolean;
   returnAirline: string;
@@ -61,8 +65,8 @@ export interface OnboardingData {
   returnFlightNumber: string;
   returnDepartureAirport: AirportDraft;
   returnArrivalAirport: AirportDraft;
-  /** "YYYY-MM-DDTHH:mm" */
-  returnArrivalAt: string;
+  /** 오는 편 출발 일시 "YYYY-MM-DDTHH:mm" (현지). 이 날짜가 여행 종료일이 된다. */
+  returnDepartureAt: string;
   startDate: string;
   endDate: string;
   // Step 3
@@ -87,7 +91,7 @@ export interface OnboardingErrors {
   returnDepartureAirport?: string;
   returnArrivalAirport?: string;
   departureAt?: string;
-  returnArrivalAt?: string;
+  returnDepartureAt?: string;
   startDate?: string;
   endDate?: string;
   hotels?: Record<string, HotelErrors>;
