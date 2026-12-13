@@ -211,6 +211,17 @@ export const updateItineraryItem = (
   api.patch<ItineraryItem>(`/itinerary-items/${itemId}/`, payload).then((res) => res.data);
 
 /**
+ * 등록 숙소 수정(숙소명·주소, 장소 다시 검색, 도착 예정 시간=체크인 카드 시간).
+ * 경로의 숙소 카드도 같은 자리에서 바뀌므로 일정과 바뀐 여행을 함께 돌려준다.
+ */
+export const updateTripHotel = (
+  tripId: number,
+  hotelId: number,
+  payload: { name?: string; address?: string; place_id?: string; session_token?: string; arrival_time?: string | null },
+) =>
+  api.patch<ItineraryResponse & { trip: Trip }>(`/trips/${tripId}/hotels/${hotelId}/`, payload).then((res) => res.data);
+
+/**
  * 일정 카드 삭제. 여행 등록 정보에서 만든 항공·숙소 카드를 지우면 서버가 등록 정보도 맞추고
  * 바뀐 여행과 함께 지운 카드 id들을 돌려준다(그 밖에는 null).
  * 숙소 체크인·체크아웃 카드는 그 숙소의 다른 카드까지 지워진다.

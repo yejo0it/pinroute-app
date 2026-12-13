@@ -677,3 +677,134 @@ class ItineraryItemEditTests(APITestCase):
         other = User.objects.create_user(username="edit2@example.com", email="edit2@example.com")
         self.client.force_authenticate(other)
         self.assertEqual(self.patch(self.place, {"time": "10:00"})[0].status_code, 404)
+
+
+class TripHotelEditTests(APITestCase):
+    """등록 숙소 수정: 숙소명·주소·위치(장소 다시 검색)·도착 예정 시간. 카드는 같은 자리에서 바뀐다."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="hotel-edit@example.com", email="hotel-edit@example.com")
+        self.client.force_authenticate(self.user)
+        self.trip = Trip.objects.create(owner=self.user, destinations=[{"city": "도쿄", "city_code": "TYO"}],
+                                        start_date="2026-11-10", end_date="2026-11-13", itinerary_initialized=True)
+        # 예약 확인서로 등록한 숙소(예약서의 체크인 시각 15:00)
+        self.hotel = Hotel.objects.create(
+            trip=self.trip, name="신주쿠 호텔", address="신주쿠 1-1", place_id="h1", latitude=SHINJUKU[0],
+            longitude=SHINJUKU[1], phone="03-1111-1111", city_code="TYO", check_in="2026-11-10",
+            check_out="2026-11-12", check_in_time="15:00", check_out_time="11:00",
+        )
+
+        def card(day, order, label, time=None):
+            return ItineraryItem.objects.create(
+                trip=self.trip, day=day, order=order, kind="hotel", source="auto", title="신주쿠 호텔",
+                time_label=label, time=time, place_id="h1", phone="03-1111-1111", expected_arrival="10:00",
+                stops=[{"kind": "hotel", "caption": label, "label": "신주쿠 1-1", "lat": SHINJUKU[0], "lng": SHINJUKU[1]}],
+            )
+
+        def place(day, order, title):
+            return ItineraryItem.objects.create(trip=self.trip, day=day, order=order, kind="sight", source="manual",
+                                                title=title, stops=[])
+
+        ItineraryItem.objects.create(trip=self.trip, day="2026-11-10", order=0, kind="flight", source="auto",
+                                     title="가는 편", time_label="출국", stops=[])
+        place("2026-11-10", 1, "도쿄타워")
+        self.check_in = card("2026-11-10", 2, "체크인", "15:00")
+        self.stay = card("2026-11-11", 1, "숙박")
+        place("2026-11-11", 0, "아사쿠사")
+        self.check_out = card("2026-11-12", 0, "체크아웃", "11:00")
+        place("2026-11-12", 1, "시부야")
+        # 같은 이름이지만 경로에서 직접 추가한 숙소 카드는 등록 숙소와 상관없다.
+        self.manual = ItineraryItem.objects.create(trip=self.trip, day="2026-11-13", order=0, kind="hotel",
+                                                   source="manual", title="신주쿠 호텔", stops=[])
+
+    def patch(self, data, hotel=None, trip=None):
+        url = f"/api/v1/trips/{(trip or self.trip).pk}/hotels/{(hotel or self.hotel).pk}/"
+        with mock.patch("trips.places.place_details", return_value=detail("힐튼 도쿄", SKYTREE, "h2")) as details:
+            return self.client.patch(url, data, format="json"), details
+
+    def layout(self):
+        """날짜별 (id, 제목, 순서) — 일정 순서·번호가 그대로인지 보려고"""
+        return list(self.trip.itinerary_items.order_by("day", "order").values_list("day", "order", "id", "kind"))
+
+    def hotel_cards(self):
+        return [self.check_in, self.stay, self.check_out]
+
+    def test_rename_and_address_update_the_hotel_and_its_cards_in_place(self):
+        before = self.layout()
+        response, details = self.patch({"name": "신주쿠 호텔 본관", "address": "신주쿠 2-2"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        details.assert_not_called()  # 글자만 고치면 장소 API를 부르지 않는다.
+        self.hotel.refresh_from_db()
+        self.assertEqual((self.hotel.name, self.hotel.address, self.hotel.latitude), ("신주쿠 호텔 본관", "신주쿠 2-2", SHINJUKU[0]))
+        self.assertEqual(self.layout(), before)  # 카드 수·날짜·순서 그대로
+        for item in self.hotel_cards():
+            item.refresh_from_db()
+            self.assertEqual((item.title, item.stops[0]["label"], item.stops[0]["lat"], item.stops[0]["caption"]),
+                             ("신주쿠 호텔 본관", "신주쿠 2-2", SHINJUKU[0], item.time_label))
+        self.manual.refresh_from_db()
+        self.assertEqual(self.manual.title, "신주쿠 호텔")
+        self.assertEqual(response.data["trip"]["hotels"][0]["name"], "신주쿠 호텔 본관")
+        self.assertEqual(len(response.data["items"]), len(before))
+
+    def test_research_place_moves_the_location_of_every_card(self):
+        before = self.layout()
+        response, details = self.patch({"place_id": "h2", "session_token": "tok"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        details.assert_called_once_with("h2", "tok")
+        self.hotel.refresh_from_db()
+        self.assertEqual(
+            (self.hotel.name, self.hotel.address, self.hotel.place_id, self.hotel.latitude, self.hotel.phone),
+            ("힐튼 도쿄", "힐튼 도쿄 주소", "h2", SKYTREE[0], "03-0000-0000"),
+        )
+        self.assertEqual(self.layout(), before)
+        for item in self.hotel_cards():
+            item.refresh_from_db()
+            self.assertEqual((item.title, item.place_id, item.phone, item.stops[0]["lat"], item.stops[0]["lng"]),
+                             ("힐튼 도쿄", "h2", "03-0000-0000", SKYTREE[0], SKYTREE[1]))
+            self.assertIsNone(item.expected_arrival)  # 위치가 바뀐 날의 예상 도착 시각은 다시 계산한다.
+
+    def test_typed_name_wins_over_the_searched_place_name(self):
+        self.patch({"place_id": "h2", "name": "힐튼 (출장)"})
+        self.hotel.refresh_from_db()
+        self.assertEqual((self.hotel.name, self.hotel.place_id), ("힐튼 (출장)", "h2"))
+
+    def test_arrival_time_changes_only_the_check_in_card_and_keeps_the_reservation_time(self):
+        response, _ = self.patch({"arrival_time": "17:30"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for item in self.hotel_cards():
+            item.refresh_from_db()
+        self.assertEqual((str(self.check_in.time)[:5], str(self.check_out.time)[:5], self.stay.time),
+                         ("17:30", "11:00", None))
+        self.hotel.refresh_from_db()
+        self.assertEqual(str(self.hotel.check_in_time)[:5], "15:00")  # 예약서의 체크인 시각은 그대로
+        self.patch({"arrival_time": None})
+        self.check_in.refresh_from_db()
+        self.assertIsNone(self.check_in.time)
+
+    def test_registered_hotel_card_delete_still_finds_the_renamed_hotel(self):
+        self.patch({"name": "새 이름"})
+        response = self.client.delete(f"/api/v1/itinerary-items/{self.check_out.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Hotel.objects.filter(pk=self.hotel.pk).exists())
+        self.assertFalse(self.trip.itinerary_items.filter(kind="hotel", source="auto").exists())
+
+    def test_invalid_requests(self):
+        response, _ = self.patch({"name": "  "})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["name"][0], "숙소명을 입력해 주세요.")
+        self.assertEqual(self.patch({"arrival_time": "25:00"})[0].status_code, status.HTTP_400_BAD_REQUEST)
+        self.check_in.delete()
+        response, _ = self.patch({"arrival_time": "17:00", "name": "바뀌면 안 됨"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("체크인 카드", response.data["arrival_time"][0])
+        self.hotel.refresh_from_db()
+        self.assertEqual(self.hotel.name, "신주쿠 호텔")
+
+    def test_only_members_of_the_trip_can_edit_its_hotels(self):
+        other = User.objects.create_user(username="other@example.com", email="other@example.com")
+        other_trip = Trip.objects.create(owner=other, destinations=[], start_date="2026-11-10", end_date="2026-11-12")
+        self.assertEqual(self.patch({"name": "x"}, trip=other_trip)[0].status_code, status.HTTP_404_NOT_FOUND)
+        self.client.force_authenticate(other)
+        self.assertEqual(self.patch({"name": "x"})[0].status_code, status.HTTP_404_NOT_FOUND)
+        self.hotel.refresh_from_db()
+        self.assertEqual(self.hotel.name, "신주쿠 호텔")

@@ -41,6 +41,7 @@ urlpatterns = [
     path("trips/<int:pk>/itinerary/init/", itinerary.ItineraryInitView.as_view(), name="trip-itinerary-init"),
     path("trips/<int:pk>/itinerary/reorder/", itinerary.ItineraryReorderView.as_view(), name="trip-itinerary-reorder"),
     path("trips/<int:pk>/packing-note/", itinerary.PackingNoteView.as_view(), name="trip-packing-note"),
+    path("trips/<int:pk>/hotels/<int:hotel_id>/", itinerary.TripHotelView.as_view(), name="trip-hotel"),
     # 여행 경비 (router의 trips/{pk}/ 보다 먼저 둔다)
     path("trips/<int:pk>/expenses/", expense.ExpenseListView.as_view(), name="trip-expenses"),
     path("trips/<int:pk>/budget/", expense.BudgetView.as_view(), name="trip-budget"),
