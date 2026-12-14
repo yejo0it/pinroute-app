@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createTripFromReservations, toErrorMessage } from "../api/client";
 import { SuggestInput, TextInput } from "../components/formFields";
-import { searchCities, type CityOption } from "../onboarding/cities";
+import { loadTravelConfig, searchCities, type CityOption } from "../onboarding/cities";
 import type {
   Destination,
   FlightBooking,
@@ -33,6 +33,10 @@ interface ReservationTripWizardProps {
  * 관광 일정은 만들지 않고, 항공·숙소 카드는 여행 상세를 처음 열 때 예약 정보 그대로 만들어진다.
  */
 export default function ReservationTripWizard({ onComplete, onBack }: ReservationTripWizardProps) {
+  // 국내 여행 지원 여부(서버 설정): 여행지 기본값·검색에서 한국 도시를 거른다. 확인 단계 전에 받아 둔다.
+  useEffect(() => {
+    void loadTravelConfig();
+  }, []);
   const [step, setStep] = useState<Step>("flight");
   const [flight, setFlight] = useState<ReservationResult | null>(null);
   const [hotels, setHotels] = useState<ReservationResult | null>(null);

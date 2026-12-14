@@ -1,5 +1,5 @@
 import { AIRPORTS } from "../onboarding/airports";
-import { findCityByName } from "../onboarding/cities";
+import { findCityByName, isSelectableCityCode } from "../onboarding/cities";
 import type { Destination, FlightBooking, FlightSegmentData, HotelBooking } from "../types/api";
 
 /**
@@ -50,6 +50,8 @@ export function suggestDestinations(flight: FlightBooking): { destinations: Dest
       return;
     }
     if (origin && city.city_code === origin.city_code) return;
+    // 국내 여행이 꺼져 있으면 한국 도착 공항의 도시는 여행지 기본값에 넣지 않는다(공항 자체는 그대로 쓴다).
+    if (!isSelectableCityCode(city.city_code)) return;
     if (!destinations.some((item) => item.city_code === city.city_code)) destinations.push(city);
   });
   return { destinations, unknownAirports };

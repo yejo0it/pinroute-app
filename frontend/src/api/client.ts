@@ -337,6 +337,10 @@ export const analyzeReservation = (kind: ReservationKind, file: File | File[], s
 };
 
 /** 예약 확인서 기능을 쓸 수 있는지(꺼져 있으면 '예약 정보로 만들기'를 보이지 않는다) */
+/** 여행 지원 범위(국내 여행 지원 여부). 서버 설정 하나로 화면과 API가 같은 기준을 쓴다. */
+export const getTravelConfig = () =>
+  api.get<{ domestic_travel_enabled: boolean }>("/travel-config/").then((res) => res.data);
+
 export const getReservationConfig = () =>
   api.get<{ enabled: boolean }>("/reservations/config/").then((res) => res.data);
 

@@ -86,6 +86,7 @@ docker compose up -d --build
 | `GOOGLE_MAPS_API_KEY` | 여행 상세 지도 (브라우저용 Maps JavaScript API 키, HTTP 리퍼러 제한 권장) |
 | `KAKAO_REST_API_KEY` · `KAKAO_CLIENT_SECRET` | 카카오 로그인 |
 | `NAVER_CLIENT_ID` · `NAVER_CLIENT_SECRET` | 네이버 로그인 |
+| `DOMESTIC_TRAVEL_ENABLED` | 국내 여행(한국 도시 여행지) 지원. 개발 Compose 기본 `1`, 운영 Compose 기본 `0`(초기 출시는 해외 여행만). `0`이면 국내 도시가 여행지 목록·검색에 보이지 않고 국내 여행 생성 API(직접 등록·예약 정보)도 막힙니다. 해외 여행의 한국 출발·귀국 공항과 기존 여행 데이터는 그대로입니다. 프런트는 `/api/v1/travel-config/`로 같은 값을 받으므로 바꿀 때 백엔드만 다시 만들면 됩니다. |
 
 **DB 마이그레이션 (필수)**
 

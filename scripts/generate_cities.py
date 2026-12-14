@@ -29,6 +29,8 @@ def render() -> str:
             "iata": city["iata"],
             "admin1": city.get("admin1", ""),
             "region": city["region"],
+            # 나라 코드(ISO). 국내 여행(KR) 지원 여부에 따라 여행지 목록을 거를 때 쓴다.
+            "country": city["country"],
             "aliases": city["aliases"],
             "lat": city["lat"],
             "lng": city["lng"],
