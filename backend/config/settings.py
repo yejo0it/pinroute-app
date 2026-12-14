@@ -238,5 +238,9 @@ PLACE_PHOTO_MONTHLY_LIMIT = int(os.environ.get("PLACE_PHOTO_MONTHLY_LIMIT", "900
 
 # 예약 확인서(항공권·숙소) 분석(trips.reservations). 운영에서는 기본 꺼짐(2단계 여행 자동 생성과 함께 열 때 1로 켠다).
 RESERVATION_ANALYSIS_ENABLED = os.environ.get("RESERVATION_ANALYSIS_ENABLED", "0") == "1"
+# 국내 여행(여행지가 한국 도시인 여행) 지원(trips.travel_policy). 개발 Compose는 1, 운영 Compose는 0(초기 출시는 해외 여행만).
+# 꺼져 있으면 국내 여행을 새로 만들거나 여행지에 한국 도시를 새로 넣을 수 없다. 기존 여행·데이터는 그대로 둔다.
+# 값이 없으면 꺼짐(운영 정책 쪽)으로 본다.
+DOMESTIC_TRAVEL_ENABLED = os.environ.get("DOMESTIC_TRAVEL_ENABLED", "0") == "1"
 # 예약 확인서(최대 10MB)가 임시 파일 없이 메모리에서만 처리되도록 업로드 파일을 이 크기까지 메모리에 둔다.
 FILE_UPLOAD_MAX_MEMORY_SIZE = 11 * 1024 * 1024

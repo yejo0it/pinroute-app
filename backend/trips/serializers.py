@@ -3,6 +3,7 @@ import datetime
 from django.db import transaction
 from rest_framework import serializers
 
+from . import travel_policy
 from .cities import normalize_key
 from .models import Airline, FlightSegment, Hotel, Trip
 
@@ -298,6 +299,13 @@ class TripSerializer(serializers.ModelSerializer):
                 )
             except serializers.ValidationError as exc:
                 raise serializers.ValidationError({"hotels": {index: exc.detail}}) from exc
+
+        # 국내 여행이 꺼져 있으면 한국 도시를 새 여행지로 넣지 못한다(일반·예약 정보 여행 생성, 여행 수정 모두).
+        # 기존 검증(날짜·숙소) 오류가 먼저 보이도록 마지막에 확인한다.
+        if "destinations" in attrs and travel_policy.blocked_domestic_destinations(
+            attrs["destinations"], getattr(instance, "destinations", None) or []
+        ):
+            raise serializers.ValidationError({"destinations": [travel_policy.DOMESTIC_TRAVEL_DISABLED_MESSAGE]})
         return attrs
 
     @transaction.atomic

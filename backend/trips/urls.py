@@ -13,6 +13,7 @@ from .views import (
     HotelDetailView,
     HotelSearchView,
     HotelViewSet,
+    TravelConfigView,
     TripViewSet,
     WeatherView,
 )
@@ -34,6 +35,7 @@ urlpatterns = [
     path("trips/<int:pk>/reservations/apply/", reservation.TripReservationApplyView.as_view(), name="trip-reservation-apply"),
     path("trips/<int:pk>/flight-segments/<int:order>/", reservation.FlightSegmentView.as_view(), name="trip-flight-segment"),
     path("places/hotels/<str:place_id>/", HotelDetailView.as_view(), name="hotel-detail"),
+    path("travel-config/", TravelConfigView.as_view(), name="travel-config"),
     path("travel-info/weather/", WeatherView.as_view(), name="travel-weather"),
     path("travel-info/exchange-rates/", ExchangeRateView.as_view(), name="travel-exchange-rates"),
     # 여행 상세 일정 (router의 trips/{pk}/ 보다 먼저 둔다)

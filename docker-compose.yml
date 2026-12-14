@@ -50,6 +50,8 @@ services:
       PLACE_PHOTO_MONTHLY_LIMIT: ${PLACE_PHOTO_MONTHLY_LIMIT:-900}
       # 예약 확인서 분석(1단계). 개발 환경은 기본 켜짐, 운영 서버 환경변수는 기본 꺼짐(0)으로 둔다.
       RESERVATION_ANALYSIS_ENABLED: ${RESERVATION_ANALYSIS_ENABLED:-1}
+      # 국내 여행(한국 도시 여행지) 지원. 개발은 기본 켜짐, 운영은 기본 꺼짐(0). 프런트는 /api/v1/travel-config/로 같은 값을 받는다.
+      DOMESTIC_TRAVEL_ENABLED: ${DOMESTIC_TRAVEL_ENABLED:-1}
       # 소셜 로그인. 비어 있으면 해당 로그인 API가 503을 돌려준다.
       KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY:-}
       KAKAO_CLIENT_SECRET: ${KAKAO_CLIENT_SECRET:-}

@@ -8,7 +8,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import places, travel_info
+from . import places, travel_info, travel_policy
 from .models import Hotel, Trip, Airline
 from .serializers import HotelSerializer, TripSerializer, AirlineSerializer
 
@@ -138,6 +138,18 @@ class HotelDetailView(APIView):
         except places.PlacesError as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
         return Response(hotel)
+
+
+class TravelConfigView(APIView):
+    """
+    `GET /api/v1/travel-config/` — 여행 지원 범위 설정. 프런트가 이 값으로 국내 도시를 여행지 목록·검색에서 숨긴다.
+    백엔드 설정(DOMESTIC_TRAVEL_ENABLED) 하나만 보므로 프런트를 다시 빌드하지 않아도 같은 값이 된다.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({"domestic_travel_enabled": travel_policy.domestic_travel_enabled()})
 
 
 class WeatherView(APIView):

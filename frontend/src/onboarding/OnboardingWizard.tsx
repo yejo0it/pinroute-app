@@ -41,7 +41,7 @@ import {
   toISODate,
 } from "../components/calendar";
 import { Field, SuggestInput } from "../components/formFields";
-import { findCityByName, searchCities, type CityOption } from "./cities";
+import { findCityByName, isSelectableCity, loadTravelConfig, searchCities, type CityOption } from "./cities";
 import { orderDestinations } from "./destinationOrder";
 import { AirlineFlightFields, AirportInput, EMPTY_AIRPORT } from "./flightFields";
 import { StayRangeField, isNightTaken, stayLimitFrom } from "./stayRange";
@@ -433,6 +433,10 @@ function DestinationRow({ dest, index, total, error, onChange, onBlur, onRemove 
 function StepDestination() {
   const { data, update, errors } = useOnboarding();
   const destinations = data.destinations;
+  // 국내 여행 지원 여부(서버 설정)에 따라 검색 목록에서 한국 도시를 거른다.
+  useEffect(() => {
+    void loadTravelConfig();
+  }, []);
 
   const setDestination = (index: number, patch: Partial<DestinationDraft>) =>
     update({
@@ -452,16 +456,22 @@ function StepDestination() {
   // 목록에서 고르지 않고 포커스를 떠나면, 도시명이 정확히 일치할 때만 그 도시로 확정하고
   // 아니면 입력을 비우고 안내한다.
   const [rejectedCity, setRejectedCity] = useState("");
+  // 목록에 있지만 국내 여행이 꺼져 있어 고를 수 없는 한국 도시
+  const [rejectedDomestic, setRejectedDomestic] = useState(false);
   const confirmDestination = (index: number) => {
     const dest = destinations[index];
     const typed = dest.city.trim();
     if (dest.city_code || !typed) return;
-    const city = findCityByName(typed);
+    const found = findCityByName(typed);
+    const city = found && isSelectableCity(found) ? found : undefined;
     setDestination(index, city ?? { city: "", city_code: "" });
     setRejectedCity(city ? "" : typed);
+    setRejectedDomestic(Boolean(found && !city));
   };
   const destinationError = rejectedCity
-    ? `'${rejectedCity}'은(는) 목록에 없는 여행지예요. 목록에서 선택해 주세요.`
+    ? rejectedDomestic
+      ? "국내 여행은 아직 지원하지 않아요. 해외 여행지를 선택해 주세요."
+      : `'${rejectedCity}'은(는) 목록에 없는 여행지예요. 목록에서 선택해 주세요.`
     : errors.destinations;
 
   return (
