@@ -236,7 +236,8 @@ class OrderingTests(TestCase):
         self.assertTrue(any(legs))
 
     def test_drive_time_orders_but_is_never_shown(self):
-        # 대중교통이 없고 도보가 오래 걸리는 구간: 자동차 시간으로 순서는 고르되 택시·차량으로 표시하지 않는다.
+        # 대중교통이 없고 도보가 오래 걸리는 일본 구간: 자동차 시간으로 순서는 고르되 택시·차량으로 표시하지 않는다.
+        # (시간은 보여주지 않고 여행 상세에서 대중교통 상세 경로를 확인하도록 안내한다. NAVITIME은 부르지 않는다.)
         a, b, c = card("A", self.a), card("B", self.b), card("C", self.c)
         a["_key"], b["_key"], c["_key"] = "new:0", "new:1", "new:2"
         days = {self.day: [a, b, c]}
@@ -246,11 +247,11 @@ class OrderingTests(TestCase):
                 for i in range(n) for j in range(n)}
         drive = {(i, j): routes.Leg("DRIVE", 0 if i == j else 600, 4000) for i in range(n) for j in range(n)}
         transit = {(i, j): (routes.Leg("TRANSIT", 0, 0) if i == j else None) for i in range(n) for j in range(n)}
-        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k"}),                 mock.patch("trips.route_planner._fetch_tables", return_value=(walk, transit, drive)):
+        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k"}),                 mock.patch("trips.route_planner._fetch_tables", return_value=(walk, transit, drive)),                 mock.patch("trips.transit.request") as navitime:
             plan = route_planner.plan_days(self.trip, days, user_id=1)
-        self.assertEqual(plan.days[self.day].legs, [None, None])  # 택시·차량 이동은 표시하지 않는다
-        self.assertEqual(plan.basis, "partial")  # 순서는 자동차 시간 기준으로 정했고, 표시할 이동 정보만 없다
-        self.assertIn("찾지 못했어요", plan.note)
+        navitime.assert_not_called()
+        self.assertEqual(plan.days[self.day].legs, [PENDING, PENDING])  # 택시·차량 시간은 표시하지 않는다
+        self.assertEqual(plan.basis, "google")
 
     def test_routes_unavailable_keeps_straight_line_order_and_says_so(self):
         a, b = card("A", self.a), card("B", self.b)
@@ -379,55 +380,23 @@ class ProposeApplyFlowTests(APITestCase):
         self.assertIn("stay_minutes", ai_planner.PlanAddition.model_fields)
 
 
-NAVITIME_SAMPLE = {"items": [{"summary": {"move": {"transit_count": 1, "walk_distance": 360, "time": 26, "distance": 10660,
-                                                 "move_type": ["rapid_train", "walk"]}}}]}
+PENDING = {"mode": "transit", "minutes": None, "meters": None, "transfers": None, "detail_pending": True}
 
 
-class NavitimeTests(TestCase):
-    """일본 대중교통은 NAVITIME에서 가져온다: 응답 해석·캐시·한도·실패 처리."""
+class EstimatedEtaTests(SimpleTestCase):
+    def test_etas_after_a_japan_transit_estimate_are_marked(self):
+        from types import SimpleNamespace
 
-    def setUp(self):
-        cache.clear()
-        self.a, self.b = (35.6896, 139.7006), (35.6812, 139.7671)
-        self.day = date(2030, 1, 7)
+        from ..itinerary_views import _eta_estimated
 
-    def fetch(self, count=1, **env):
-        env = {"NAVITIME_RAPIDAPI_KEY": "k", **env}
-        with mock.patch.dict("os.environ", env):
-            return transit.fetch_legs([(self.a, self.b, self.day, 600)] * count, transit.TransitBudget())
+        day = date(2030, 1, 7)
+        walk = {"mode": "walk", "minutes": 8, "meters": 600, "transfers": 0}
+        plan = SimpleNamespace(days={day: SimpleNamespace(legs=[walk, PENDING, None])})
+        self.assertEqual([_eta_estimated(plan, day, index) for index in range(4)], [False, False, True, True])
+        self.assertFalse(_eta_estimated(SimpleNamespace(days={}), day, 2))
 
-    def test_parses_time_distance_and_transfers(self):
-        with mock.patch("trips.transit._request", return_value=(NAVITIME_SAMPLE, 450)):
-            legs = self.fetch()
-        self.assertEqual(legs, [transit.TransitLeg(26, 10660, 1)])
 
-    def test_cache_and_budget(self):
-        with mock.patch("trips.transit._request", return_value=(NAVITIME_SAMPLE, 450)) as request:
-            self.fetch()
-            self.fetch()  # 같은 구간·같은 시간대는 다시 부르지 않는다
-        self.assertEqual(request.call_count, 1)
-        with override_settings(NAVITIME_MAX_REQUESTS_PER_PROPOSAL=0), mock.patch("trips.transit._request") as request:
-            cache.clear()
-            self.assertEqual(self.fetch(), [None])
-        request.assert_not_called()
-
-    def test_stops_when_monthly_quota_is_nearly_used(self):
-        cache.set("navitime:remaining", 5, 60)  # 응답 헤더의 남은 횟수가 예비분 이하
-        with mock.patch("trips.transit._request") as request:
-            self.assertEqual(self.fetch(), [None])
-        request.assert_not_called()
-
-    def test_failure_or_no_route_is_not_invented(self):
-        with mock.patch("trips.transit._request", return_value=(None, None)):
-            self.assertEqual(self.fetch(), [None])
-        with mock.patch("trips.transit._request", return_value=({"items": []}, 100)):
-            self.assertEqual(self.fetch(), [None])
-
-    def test_disabled_without_key(self):
-        with mock.patch("trips.transit._request") as request:
-            self.assertEqual(self.fetch(NAVITIME_RAPIDAPI_KEY=""), [None])
-        request.assert_not_called()
-
+class NavitimeTimeTests(SimpleTestCase):
     def test_start_time_uses_representative_date_and_half_hour(self):
         value = transit.start_time_for(date(2020, 1, 6), 14 * 60 + 40)  # 지난 월요일 -> 가까운 미래의 월요일
         self.assertTrue(value.endswith("T14:30:00"))
@@ -435,36 +404,48 @@ class NavitimeTests(TestCase):
 
 
 class NavitimeInPlanTests(OrderingTests):
-    """도보로 갈 수 없는 구간은 순서를 정한 뒤 NAVITIME 대중교통 시간으로 표시한다."""
+    """
+    AI 일정 생성·재구성은 NAVITIME을 부르지 않는다(월 500건 한도: 여행 상세에서 펼칠 때만 조회).
+    도보로 갈 수 없는 일본 구간은 자동차 시간 + JP_TRANSIT_EXTRA_MIN으로 어림해 예상 도착에만 쓰고, 시간은 표시하지 않는다.
+    """
 
-    def test_far_legs_show_navitime_transit_and_update_eta(self):
+    def far_tables(self, cards):
+        points = route_planner._unique_points(cards, HOTEL)
+        n = len(points)
+        walk = {(i, j): (routes.Leg("WALK", 0, 0) if i == j else routes.Leg("WALK", 3 * 3600, 9000)) for i in range(n) for j in range(n)}
+        drive = {(i, j): routes.Leg("DRIVE", 0 if i == j else 900, 9000) for i in range(n) for j in range(n)}
+        none_transit = {(i, j): (routes.Leg("TRANSIT", 0, 0) if i == j else None) for i in range(n) for j in range(n)}
+        return walk, none_transit, drive
+
+    def plan_far(self, **env):
         a, b = card("A", self.a), card("B", self.c)  # 먼 두 곳(도보 3시간, 대중교통은 Google에 없음)
-        a["_key"], b["_key"] = "new:0", "new:1"
+        a["_key"] = "new:0"
+        b["_key"] = "new:1"
         days = {self.day: [a, b]}
-        points = route_planner._unique_points([a, b], HOTEL)
-        n = len(points)
-        walk = {(i, j): (routes.Leg("WALK", 0, 0) if i == j else routes.Leg("WALK", 3 * 3600, 9000)) for i in range(n) for j in range(n)}
-        drive = {(i, j): routes.Leg("DRIVE", 0 if i == j else 900, 9000) for i in range(n) for j in range(n)}
-        none_transit = {(i, j): (routes.Leg("TRANSIT", 0, 0) if i == j else None) for i in range(n) for j in range(n)}
-        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k", "NAVITIME_RAPIDAPI_KEY": "k"}),                 mock.patch("trips.route_planner._fetch_tables", return_value=(walk, none_transit, drive)),                 mock.patch("trips.transit._request", return_value=(NAVITIME_SAMPLE, 400)) as request:
+        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k", "NAVITIME_RAPIDAPI_KEY": "k", **env}), \
+                mock.patch("trips.route_planner._fetch_tables", return_value=self.far_tables([a, b])), \
+                mock.patch("trips.transit.request") as request:
             plan = route_planner.plan_days(self.trip, days, user_id=1)
-        self.assertEqual(request.call_count, 1)  # 이어지는 구간(A -> B) 한 건만 호출한다
-        self.assertEqual(plan.basis, "google")
-        self.assertEqual(plan.days[self.day].legs, [{"mode": "transit", "minutes": 26, "meters": 10660, "transfers": 1}])
+        return plan, request
 
-    def test_navitime_unavailable_leaves_no_info_not_taxi(self):
-        a, b = card("A", self.a), card("B", self.c)
-        a["_key"], b["_key"] = "new:0", "new:1"
-        days = {self.day: [a, b]}
-        points = route_planner._unique_points([a, b], HOTEL)
-        n = len(points)
-        walk = {(i, j): (routes.Leg("WALK", 0, 0) if i == j else routes.Leg("WALK", 3 * 3600, 9000)) for i in range(n) for j in range(n)}
-        drive = {(i, j): routes.Leg("DRIVE", 0 if i == j else 900, 9000) for i in range(n) for j in range(n)}
-        none_transit = {(i, j): (routes.Leg("TRANSIT", 0, 0) if i == j else None) for i in range(n) for j in range(n)}
-        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k", "NAVITIME_RAPIDAPI_KEY": ""}),                 mock.patch("trips.route_planner._fetch_tables", return_value=(walk, none_transit, drive)):
-            plan = route_planner.plan_days(self.trip, days, user_id=1)
-        self.assertEqual(plan.days[self.day].legs, [None])
-        self.assertEqual(plan.basis, "partial")
+    def test_far_japan_legs_do_not_call_navitime_and_hide_estimated_minutes(self):
+        plan, request = self.plan_far()
+        request.assert_not_called()
+        self.assertEqual(plan.basis, "google")
+        self.assertEqual(plan.days[self.day].legs, [PENDING])
+
+    def test_estimate_is_used_only_for_expected_arrival(self):
+        plan, _ = self.plan_far()
+        day_plan = plan.days[self.day]
+        first, second = day_plan.order
+        # 앞 장소에서 체류한 뒤 출발: 자동차 15분 + JP_TRANSIT_EXTRA_MIN(대중교통 추정). 표시는 하지 않는다.
+        stay = route_planner.stay_minutes(card("A", self.a))
+        self.assertEqual(day_plan.etas[second], day_plan.etas[first] + stay + 15 + route_planner.JP_TRANSIT_EXTRA_MIN)
+
+    def test_same_behavior_without_navitime_key(self):
+        plan, request = self.plan_far(NAVITIME_RAPIDAPI_KEY="")
+        request.assert_not_called()
+        self.assertEqual(plan.days[self.day].legs, [PENDING])
 
 
 SEOUL = (37.5665, 126.9780)
@@ -503,7 +484,7 @@ class ServiceAreaTests(TestCase):
 
     def plan(self, points_cards, tables, navitime_key="k"):
         days = {self.day: points_cards}
-        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k", "NAVITIME_RAPIDAPI_KEY": navitime_key}),                 mock.patch("trips.route_planner._fetch_tables", return_value=tables) as fetch,                 mock.patch("trips.transit._request", return_value=(NAVITIME_SAMPLE, 400)) as navitime:
+        with mock.patch.dict("os.environ", {"GOOGLE_ROUTES_API_KEY": "k", "NAVITIME_RAPIDAPI_KEY": navitime_key}),                 mock.patch("trips.route_planner._fetch_tables", return_value=tables) as fetch,                 mock.patch("trips.transit.request") as navitime:
             plan = route_planner.plan_days(self.trip, days, user_id=1)
         return plan, fetch, navitime
 

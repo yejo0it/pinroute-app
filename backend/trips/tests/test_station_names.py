@@ -29,9 +29,9 @@ class KoreanStationTests(SimpleTestCase):
             self.addCleanup(patcher.stop)
 
     def test_major_stations(self):
-        self.assertEqual(sn.korean_station("渋谷", 35.65864, 139.70206), "시부야역")
+        self.assertEqual(sn.korean_station("渋谷", 35.6585, 139.7013), "시부야역")
         self.assertEqual(sn.korean_station("日暮里", 35.7276, 139.7708), "닛포리역")
-        self.assertEqual(sn.korean_station("目黒", 35.634082, 139.715901), "메구로역")
+        self.assertEqual(sn.korean_station("目黒", 35.6340, 139.7160), "메구로역")
         self.assertEqual(sn.korean_station("青山一丁目"), "아오야마 1초메역")
 
     def test_name_variants(self):
@@ -50,13 +50,13 @@ class KoreanStationTests(SimpleTestCase):
         self.assertIsNone(sn.korean_station("謎"))
         self.assertEqual(sn.station_labels("謎"), ("謎駅", "謎駅"))
         self.assertEqual(sn.display_station("謎"), "謎駅")
-        self.assertEqual(sn.display_station("渋谷", 35.65864, 139.70206), "시부야역(渋谷駅)")
+        self.assertEqual(sn.display_station("渋谷", 35.6585, 139.7013), "시부야역(渋谷駅)")
 
     def test_node_id_override_wins(self):
-        for patcher in data(overrides={"00003544": "시부야(검증)역"}):
+        for patcher in data(overrides={"TEST0001": "시부야(검증)역"}):
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.assertEqual(sn.korean_station("渋谷", node_id="00003544"), "시부야(검증)역")
+        self.assertEqual(sn.korean_station("渋谷", node_id="TEST0001"), "시부야(검증)역")
 
 
 class KoreanGatewayTests(SimpleTestCase):
@@ -100,20 +100,19 @@ class OverrideAndBracketTests(SimpleTestCase):
     def test_overrides_come_first_and_accept_object_values(self):
         patchers = [
             mock.patch("trips.station_names._load_index", return_value={"渋谷": [(35.6585, 139.7013, "시부야역")]}),
-            mock.patch("trips.station_names._load_overrides", return_value={"00009396": "하네다공항 제1터미널역"}),
+            mock.patch("trips.station_names._load_overrides", return_value={"TEST0005": "하네다공항 제1터미널역"}),
         ]
         for patcher in patchers:
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.assertEqual(sn.korean_station("羽田空港第１ターミナル（モノレール）", node_id="00009396"), "하네다공항 제1터미널역")
-        self.assertEqual(sn.korean_station("渋谷", 35.65864, 139.70206, node_id="다른 id"), "시부야역")  # 예외 목록에 없으면 데이터
+        self.assertEqual(sn.korean_station("羽田空港第１ターミナル（モノレール）", node_id="TEST0005"), "하네다공항 제1터미널역")
+        self.assertEqual(sn.korean_station("渋谷", 35.6585, 139.7013, node_id="다른 id"), "시부야역")  # 예외 목록에 없으면 데이터
         self.assertIsNone(sn.korean_station("羽田空港第１ターミナル（モノレール）"))  # node_id가 없으면 추측하지 않는다
 
-    def test_override_file_format_and_verified_entry(self):
+    def test_override_file_has_no_navitime_node_ids(self):
+        # NAVITIME node_id는 응답 데이터라(이용규약 제5조 제5항) 확인 전까지 항목을 두지 않는다. 설명(_note)은 읽지 않는다.
         sn._load_overrides.cache_clear()
-        overrides = sn._load_overrides()
-        self.assertEqual(overrides.get("00009396"), "하네다공항 제1터미널역")
-        self.assertNotIn("_note", overrides)
+        self.assertEqual(sn._load_overrides(), {})
 
     def test_bracket_variants_are_stripped(self):
         with mock.patch("trips.station_names._load_index", return_value={"なんば": [(34.66, 135.50, "난바역")]}), \
@@ -136,12 +135,12 @@ class DataFileTests(SimpleTestCase):
         with override_settings(STATION_NAMES_ENABLED=False):
             sn._load_index.cache_clear()
             self.assertEqual(sn._load_index(), {})  # 환경변수 STATION_NAMES_ENABLED=0으로 끌 수 있다
-            self.assertIsNone(sn.korean_station("渋谷", 35.65864, 139.70206))
+            self.assertIsNone(sn.korean_station("渋谷", 35.6585, 139.7013))
 
     def test_major_stations_from_the_real_file(self):
-        self.assertEqual(sn.korean_station("渋谷", 35.65864, 139.70206), "시부야역")
+        self.assertEqual(sn.korean_station("渋谷", 35.6585, 139.7013), "시부야역")
         self.assertEqual(sn.korean_station("日暮里", 35.7276, 139.7708), "닛포리역")
-        self.assertEqual(sn.korean_station("目黒", 35.634082, 139.715901), "메구로역")
+        self.assertEqual(sn.korean_station("目黒", 35.6340, 139.7160), "메구로역")
         self.assertEqual(sn.korean_station("青山一丁目", 35.6729, 139.7243), "아오야마 1초메역")
 
     def test_flagged_entries_are_not_used(self):

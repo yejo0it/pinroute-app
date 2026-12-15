@@ -63,6 +63,7 @@ urlpatterns = [
     path("trips/<int:pk>/invitations/", invitation.TripInvitationCreateView.as_view(), name="trip-invitations"),
     path("trips/invitations/<str:token>/accept/", invitation.InvitationAcceptView.as_view(), name="trip-invitation-accept"),
     path("trips/<int:pk>/days/<str:day>/legs/", itinerary.DayLegsView.as_view(), name="trip-day-legs"),
+    path("trips/<int:pk>/days/<str:day>/legs/transit/", itinerary.TransitLegView.as_view(), name="trip-day-transit-leg"),
     path("itinerary-items/<int:item_id>/", itinerary.ItineraryItemView.as_view(), name="itinerary-item"),
     path("packing-items/<int:packing_id>/", itinerary.PackingItemView.as_view(), name="packing-item"),
     path("places/search/", itinerary.PlaceSearchView.as_view(), name="place-search"),

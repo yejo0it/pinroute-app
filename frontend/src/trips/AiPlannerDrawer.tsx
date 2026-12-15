@@ -172,7 +172,9 @@ function ProposalPreview({ result, dates }: { result: AiProposeResponse; dates: 
                     <i className={`${KIND_STYLE[item.kind].icon} w-3.5 text-center`} aria-hidden="true" />
                     <span className={`min-w-0 flex-1 truncate ${badge ? "font-medium text-slate-800" : ""}`}>{item.title}</span>
                     {item.eta && !item.time && (
-                      <span className="shrink-0 tabular-nums text-[10px] text-slate-400">예상 {item.eta}</span>
+                      <span className="shrink-0 tabular-nums text-[10px] text-slate-400">
+                        {item.eta_estimated ? "추정" : "예상"} {item.eta}
+                      </span>
                     )}
                     <span className="shrink-0 tabular-nums">{item.time || item.time_label}</span>
                     {badge && (
@@ -184,14 +186,30 @@ function ProposalPreview({ result, dates }: { result: AiProposeResponse; dates: 
                   {day.legs?.[index] && (
                     <p className="ml-4 flex items-center gap-1.5 py-0.5 text-[10px] text-slate-400">
                       <i className={`${LEG_MODE[day.legs[index]!.mode].icon} w-3 text-center`} aria-hidden="true" />
-                      {LEG_MODE[day.legs[index]!.mode].label} {day.legs[index]!.minutes}분 · {formatDistance(day.legs[index]!.meters)}
-                      {day.legs[index]!.mode === "transit" && (day.legs[index]!.transfers ?? 0) > 0 && ` · 환승 ${day.legs[index]!.transfers}회`}
+                      {day.legs[index]!.detail_pending ? (
+                        `${LEG_MODE[day.legs[index]!.mode].label} · 상세 경로는 여행 상세에서 확인`
+                      ) : (
+                        <>
+                          {LEG_MODE[day.legs[index]!.mode].label} {day.legs[index]!.minutes}분 ·{" "}
+                          {formatDistance(day.legs[index]!.meters ?? 0)}
+                          {day.legs[index]!.mode === "transit" &&
+                            (day.legs[index]!.transfers ?? 0) > 0 &&
+                            ` · 환승 ${day.legs[index]!.transfers}회`}
+                        </>
+                      )}
                     </p>
                   )}
                 </li>
               );
             })}
           </ol>
+          {day.items.some((item) => item.eta_estimated && item.eta && !item.time) && (
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              <i className="fas fa-info-circle mr-1" aria-hidden="true" />
+              일본 대중교통 구간은 이동 시간을 어림해 도착 시각을 추정했어요. 실제 경로와 소요 시간은 여행 상세에서 확인해
+              주세요.
+            </p>
+          )}
           {day.warnings && day.warnings.length > 0 && (
             <ul className="mt-1.5 space-y-0.5">
               {day.warnings.map((warning) => (

@@ -65,8 +65,17 @@ services:
       DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
       # AI 일정 제안의 실제 이동 시간 계산(Google Routes API). 비어 있으면 직선거리 기준으로 동작한다.
       GOOGLE_ROUTES_API_KEY: ${GOOGLE_ROUTES_API_KEY:-}
-      # 대중교통 이동 시간(NAVITIME Route, RapidAPI). 비어 있으면 대중교통 시간은 표시하지 않는다.
+      # 일본 대중교통 상세 경로(NAVITIME Route, RapidAPI). 여행 상세에서 펼친 구간만 호출한다. 비어 있으면 Google 지도 링크로 안내한다.
       NAVITIME_RAPIDAPI_KEY: ${NAVITIME_RAPIDAPI_KEY:-}
+      # NAVITIME: 모의 경로 여부와 실제 호출 상한(월 · 사용자별 하루 · 분당). 호출 수는 DB(NavitimeUsage)에서 센다.
+      NAVITIME_MOCK: ${NAVITIME_MOCK:-1}
+      NAVITIME_ENABLED: ${NAVITIME_ENABLED:-1}
+      NAVITIME_MONTHLY_REQUESTS: ${NAVITIME_MONTHLY_REQUESTS:-20}
+      NAVITIME_USER_DAILY_REQUESTS: ${NAVITIME_USER_DAILY_REQUESTS:-20}
+      NAVITIME_PER_MINUTE: ${NAVITIME_PER_MINUTE:-50}
+      NAVITIME_RESERVE: ${NAVITIME_RESERVE:-20}
+      # 역·노선 이름 한국어 변환(이용규약 제5조 제7항 확인 전까지 0: 원문 표시)
+      NAVITIME_TRANSLATE_NAMES: ${NAVITIME_TRANSLATE_NAMES:-0}
       ROUTES_ENABLED: ${ROUTES_ENABLED:-1}
       ROUTES_COUNTRIES: ${ROUTES_COUNTRIES:-JP,KR,TW,HK,MO,MN}
       ROUTES_CITIES: ${ROUTES_CITIES:-}

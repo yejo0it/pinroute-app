@@ -5,6 +5,7 @@ import {
   deleteItineraryItem,
   getReservationConfig,
   getDayLegs,
+  loadTransitLeg,
   getItinerary,
   getTrip,
   initItinerary,
@@ -627,7 +628,7 @@ export default function TripDetailPage() {
   const { points, numbers } = useMemo(() => numberStops(dayItems), [dayItems]);
 
   // 그날 일정 사이의 이동 구간(도보·대중교통·택시). 순서·일정이 바뀌면 잠깐 기다렸다가 다시 불러온다
-  // (서버가 같은 구간은 캐시하므로 외부 API를 다시 부르지 않는다).
+  // (Google 구간은 서버가 캐시하므로 외부 API를 다시 부르지 않는다. 일본 대중교통은 여기서 NAVITIME을 부르지 않는다).
   const [legs, setLegs] = useState<Map<string, ItineraryLeg>>(new Map());
   const [legsLoading, setLegsLoading] = useState(false);
   useEffect(() => {
@@ -649,6 +650,16 @@ export default function TripDetailPage() {
       window.clearTimeout(timer);
     };
   }, [tab, trip?.id, day, dayItems]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 일본 대중교통 상세 경로: 구간을 펼칠 때 그 구간만 조회한다(NAVITIME 월 호출 한도).
+  // 응답은 여기서 저장하지 않는다(이용규약상 캐시 금지). 펼친 동안만 TripItinerary가 들고 있다가 접으면 버린다.
+  const onLoadTransit = useCallback(
+    (leg: ItineraryLeg): Promise<ItineraryLeg> =>
+      trip && day
+        ? loadTransitLeg(trip.id, day, leg.from_item_id, leg.to_item_id)
+        : Promise.reject(new Error("no trip")),
+    [trip, day],
+  );
   // 그날 좌표가 있는 위치가 없으면 여행 도시를 대신 보여준다.
   const fallbackPoints = useMemo(() => (trip && points.length === 0 ? cityPoints(trip) : []), [trip, points]);
   const mapPoints = points.length > 0 ? points : fallbackPoints;
@@ -889,6 +900,7 @@ export default function TripDetailPage() {
                   onEdit={onEdit}
                   legs={legs}
                   legsLoading={legsLoading}
+                  onLoadTransit={onLoadTransit}
                 />
               )}
             </div>

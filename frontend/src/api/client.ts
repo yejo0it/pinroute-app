@@ -197,6 +197,12 @@ export const addItineraryPlace = (tripId: number, payload: AddPlacePayload | Add
 export const getDayLegs = (tripId: number, day: string) =>
   api.get<ItineraryLeg[]>(`/trips/${tripId}/days/${day}/legs/`).then((res) => res.data);
 
+/** 펼친 일본 이동 구간 하나의 대중교통 상세 경로(조회하지 못하면 자동차·도보 정보와 Google 지도 링크) */
+export const loadTransitLeg = (tripId: number, day: string, fromItemId: number, toItemId: number) =>
+  api
+    .post<ItineraryLeg>(`/trips/${tripId}/days/${day}/legs/transit/`, { from_item_id: fromItemId, to_item_id: toItemId })
+    .then((res) => res.data);
+
 export const reorderItinerary = (tripId: number, day: string, ids: number[]) =>
   api.post<ItineraryResponse>(`/trips/${tripId}/itinerary/reorder/`, { day, ids }).then((res) => res.data);
 

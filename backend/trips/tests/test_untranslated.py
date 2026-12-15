@@ -72,33 +72,19 @@ class RecordTests(LogTestCase):
 
 
 class ParseIntegrationTests(LogTestCase):
-    def test_only_unconverted_names_are_collected_from_a_route(self):
-        # 시부야·메구로·시나가와만 데이터에 있고 오나리몬과 행선지(西高島平), 도에이 미타선 등은 없다고 가정
-        index = {"渋谷": [(35.6585, 139.7013, "시부야역")], "目黒": [(35.6340, 139.7160, "메구로역")],
-                 "品川": [(35.6286, 139.7392, "시나가와역")]}
+    """NAVITIME 응답에서 나온 역·노선 이름·node_id·좌표는 기록하지 않는다(응답 데이터 저장 금지, 이용규약 제5조 제5항)."""
+
+    def test_navitime_route_names_are_not_recorded(self):
+        index = {"架空台": [(35.6012, 139.7008, "가쿠다이역")]}  # 대부분 변환하지 못하는 경우(가상 역 이름)
         with with_station_data(index):
             legs.parse_navitime(NAVITIME_ROUTE, with_times=True)
-        records = self.lines()
-        names = {(r["kind"], r["name"]) for r in records}
-        self.assertIn(("station", "御成門"), names)  # 변환하지 못한 역(지점)
-        self.assertIn(("station", "西高島平"), names)  # 변환하지 못한 행선지
-        self.assertNotIn(("station", "渋谷"), names)  # 변환한 것은 남기지 않는다
-        self.assertNotIn(("station", "目黒"), names)
-        self.assertNotIn(("line", "ＪＲ山手線"), names)  # 노선은 사전에 있어 변환됨
-        station = next(r for r in records if r["name"] == "御成門")
-        self.assertEqual(station["node_id"], "00002292")  # 식별 정보: node_id와 좌표
-        self.assertEqual((station["lat"], station["lng"]), (35.65942, 139.75045))
-        for record in records:  # 그 밖의 정보(경로·시각·요금·사용자)는 기록하지 않는다
-            self.assertLessEqual(set(record), {"t", "kind", "name", "node_id", "lat", "lng", "operator"})
-
-    def test_unknown_line_is_collected_with_operator(self):
         payload = {"items": [{"summary": {"move": {"time": 5}}, "sections": [
             {"type": "move", "move": "local_train", "time": 5, "line_name": "謎鉄道謎線",
              "transport": {"name": "謎鉄道謎線", "company": {"name": "謎鉄道"}, "links": []}}]}]}
         with with_station_data({}):
             legs.parse_navitime(payload, True)
-        line = next(r for r in self.lines() if r["kind"] == "line")
-        self.assertEqual((line["name"], line["operator"]), ("謎鉄道謎線", "謎鉄道"))
+        self.assertEqual(self.lines(), [])
+        self.assertFalse(self.path.exists())
 
 
 class CommandTests(LogTestCase):

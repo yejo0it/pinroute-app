@@ -127,27 +127,114 @@ interface RouteLegProps {
   legKey: string;
   open: boolean;
   onToggle: (key: string) => void;
+  /** 일본 대중교통(lazy) 구간을 펼쳐 새로 불러온 상세 경로. 펼쳤는데 없으면 불러오는 중 */
+  loaded?: ItineraryLeg;
 }
+
+/** 상세 경로를 조회하지 못한 이유별 안내(운영 정보는 보여주지 않는다). 기능이 꺼진 경우(disabled)는 링크만 보여준다. */
+const TRANSIT_ERROR_MESSAGE: Record<string, string> = {
+  user_limit: "오늘의 상세 경로 조회 가능 횟수를 모두 사용했어요.",
+  limit: "현재 상세 경로 조회 서비스 이용이 제한되어 있어요.",
+  busy: "상세 이동 정보를 불러오지 못했어요.",
+  error: "상세 이동 정보를 불러오지 못했어요.",
+  not_found: "상세 이동 정보를 불러오지 못했어요.",
+  in_progress: "같은 구간의 상세 경로를 불러오는 중이에요. 잠시 후 다시 펼쳐 주세요.",
+};
+
+/** 상세 경로를 조회하지 못한 일본 구간: 이유 안내 + Google 지도 대중교통 경로 링크 */
+function TransitFallbackNote({ leg }: { leg: ItineraryLeg }) {
+  const message = leg.transit_error ? TRANSIT_ERROR_MESSAGE[leg.transit_error] : undefined;
+  return (
+    <div className="mt-1 px-1 text-xs">
+      {message && <p className="text-slate-500">{message}</p>}
+      {leg.maps_url && (
+        <a
+          href={leg.maps_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-0.5 inline-flex items-center gap-1 font-medium text-blue-600 hover:underline"
+        >
+          <i className="fas fa-external-link-alt text-[10px]" aria-hidden="true" />
+          Google 지도에서 대중교통 경로 보기
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** 택시·도보 한 줄(펼침 없음) */
+function SimpleRow({ leg }: { leg: ItineraryLeg }) {
+  const step = leg.steps[0];
+  return (
+    <p className="flex items-center gap-1.5 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
+      <i className={leg.mode === "drive" ? "fas fa-taxi" : "fas fa-walking"} aria-hidden="true" />
+      {step.type === "transit" ? formatMinutes(leg.total_minutes) : step.description}
+    </p>
+  );
+}
+
+const hasTransitSteps = (leg: ItineraryLeg) =>
+  leg.status === "ok" && leg.mode === "transit" && leg.steps.some((step) => step.type === "transit");
 
 /**
  * 직전 일정 -> 이 일정 이동 구간.
  * - 대중교통: 접힌 줄(단계 칩 · 총 소요 · 요금)을 누르면 승하차역·시각이 펼쳐진다.
+ * - 일본 대중교통(lazy): '상세 경로 확인하기'를 펼칠 때마다 그 구간만 새로 조회하고, 접으면 버린다.
  * - 도보만 가능한 짧은 거리 · 택시만 있는 구간: 한 줄 표시(펼침 없음)
  * - 경로를 찾지 못한 구간: 숨기지 않고 안내 한 줄
  */
-export default function RouteLeg({ leg, legKey, open, onToggle }: RouteLegProps) {
+export default function RouteLeg({ leg, legKey, open, onToggle, loaded }: RouteLegProps) {
+  if (leg.lazy) {
+    if (open && loaded && hasTransitSteps(loaded)) {
+      return <RouteLeg leg={loaded} legKey={legKey} open onToggle={onToggle} />;
+    }
+    const loading = open && !loaded;
+    return (
+      <div className="mb-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-busy={loading}
+          disabled={loading}
+          onClick={() => onToggle(legKey)}
+          className="flex w-full items-center gap-3 rounded-xl bg-slate-50 px-3.5 py-2.5 text-left hover:bg-slate-100 disabled:cursor-wait"
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-slate-500">
+            <i className="fas fa-subway" aria-hidden="true" />
+            대중교통 · {loading ? "상세 경로를 불러오는 중…" : "상세 경로 확인하기"}
+          </span>
+          {loading ? (
+            <i className="fas fa-spinner fa-spin text-[11px] text-slate-400" aria-hidden="true" />
+          ) : (
+            <i className={`fas ${open ? "fa-chevron-up" : "fa-chevron-down"} text-[11px] text-slate-400`} aria-hidden="true" />
+          )}
+        </button>
+        {open && loaded && (
+          <div className="pt-2">
+            {loaded.status === "ok" && loaded.steps.length > 0 && <SimpleRow leg={loaded} />}
+            <TransitFallbackNote leg={loaded} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (leg.status === "not_found" || leg.steps.length === 0) {
-    return <p className="mb-2 px-1 text-xs text-slate-400">이동 경로를 찾을 수 없어요</p>;
+    return (
+      <div className="mb-2">
+        <p className="px-1 text-xs text-slate-400">이동 경로를 찾을 수 없어요</p>
+        {leg.transit_error && <TransitFallbackNote leg={leg} />}
+      </div>
+    );
   }
 
   const simple = leg.mode !== "transit" || leg.steps.every((step) => step.type !== "transit");
   if (simple) {
-    const step = leg.steps[0];
     return (
-      <p className="mb-2 flex items-center gap-1.5 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
-        <i className={leg.mode === "drive" ? "fas fa-taxi" : "fas fa-walking"} aria-hidden="true" />
-        {step.type === "transit" ? formatMinutes(leg.total_minutes) : step.description}
-      </p>
+      <div className="mb-2">
+        <SimpleRow leg={leg} />
+        {leg.transit_error && <TransitFallbackNote leg={leg} />}
+      </div>
     );
   }
 
@@ -177,9 +264,17 @@ export default function RouteLeg({ leg, legKey, open, onToggle }: RouteLegProps)
       </button>
       {open && (
         <ul id={listId} className="space-y-0.5 px-3.5 pb-1 pt-2.5">
+          {leg.mock && (
+            <li className="py-1 text-[11px] font-medium text-amber-600">개발용 모의 경로예요(실제 노선이 아니에요)</li>
+          )}
           {leg.steps.map((step, index) => (
             <StepRow key={index} step={step} showTime={leg.steps.some((item) => item.start_time)} />
           ))}
+          {leg.provider === "navitime" && (
+            <li className="pt-1.5 text-[11px] text-slate-400">
+              경로 정보 제공: NAVITIME · 실제 운행 정보와 다를 수 있어요.
+            </li>
+          )}
         </ul>
       )}
     </div>
