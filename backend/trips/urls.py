@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from . import expense_views as expense
 from . import invitation_views as invitation
 from . import place_photo_views as place_photo
+from . import export_views as export
 from .reservations import views as reservation
 from . import summary_views as summary
 from . import itinerary_views as itinerary
@@ -62,6 +63,8 @@ urlpatterns = [
     path("trips/<int:pk>/members/<int:user_id>/", invitation.TripMemberView.as_view(), name="trip-member"),
     path("trips/<int:pk>/invitations/", invitation.TripInvitationCreateView.as_view(), name="trip-invitations"),
     path("trips/invitations/<str:token>/accept/", invitation.InvitationAcceptView.as_view(), name="trip-invitation-accept"),
+    # 여행 일정 PDF 내보내기 (router의 trips/{pk}/ 보다 먼저 둔다)
+    path("trips/<int:pk>/export/pdf/", export.TripPdfView.as_view(), name="trip-export-pdf"),
     path("trips/<int:pk>/days/<str:day>/legs/", itinerary.DayLegsView.as_view(), name="trip-day-legs"),
     path("trips/<int:pk>/days/<str:day>/legs/transit/", itinerary.TransitLegView.as_view(), name="trip-day-transit-leg"),
     path("itinerary-items/<int:item_id>/", itinerary.ItineraryItemView.as_view(), name="itinerary-item"),

@@ -128,7 +128,7 @@ REST_FRAMEWORK = {
     ],
     # 인증 API(accounts.views.AuthAPIView)·이메일 변경의 요청 제한(ScopedRateThrottle),
     # AI와 함께 만들기(모델 호출)의 사용자당 요청 제한: 1분 10회, 최근 24시간 100회
-    "DEFAULT_THROTTLE_RATES": {"auth": "30/min", "sms": "10/hour", "email": "10/hour", "ai_minute": "10/min", "ai_day": "100/day", "legs": "120/hour", "transit_leg": "60/hour", "place_photo": "300/hour", "reservation_hour": "10/hour", "reservation_day": "30/day", "reservation_validate": "300/hour"},
+    "DEFAULT_THROTTLE_RATES": {"auth": "30/min", "sms": "10/hour", "email": "10/hour", "ai_minute": "10/min", "ai_day": "100/day", "legs": "120/hour", "transit_leg": "60/hour", "place_photo": "300/hour", "reservation_hour": "10/hour", "reservation_day": "30/day", "reservation_validate": "300/hour", "trip_pdf": "30/hour"},
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
         "rest_framework.renderers.BrowsableAPIRenderer",
@@ -234,6 +234,8 @@ ROUTES_TIMEOUT_SECONDS = int(os.environ.get("ROUTES_TIMEOUT_SECONDS", "8"))
 # 브라우저 Origin 기준. Docker compose에서는 http://localhost:8002 가 주입된다.
 # 프런트가 사용자 조작 직후의 요청에 붙이는 헤더(accounts.authentication.ACTIVITY_HEADER)를 허용한다.
 CORS_ALLOW_HEADERS = (*default_headers, "x-user-activity")
+# PDF 내려받기에서 한글 파일 이름(filename*)을 읽을 수 있게 한다(개발처럼 웹·API 주소가 다를 때).
+CORS_EXPOSE_HEADERS = ("Content-Disposition",)
 CORS_ALLOWED_ORIGINS = os.environ.get(
     "CORS_ALLOWED_ORIGINS",
     "http://localhost:5173,http://localhost:8002,http://127.0.0.1:8002",

@@ -26,6 +26,7 @@ import AiPlannerDrawer, { type Message as AiMessage } from "./AiPlannerDrawer";
 import EditHotelDrawer from "./EditHotelDrawer";
 import EditItemDrawer from "./EditItemDrawer";
 import InviteDialog from "./InviteDialog";
+import PdfExportButton from "./PdfExportButton";
 import TripItinerary, { isRegisteredHotelCard } from "./TripItinerary";
 import TripMap from "./TripMap";
 import { cityPoints, dayLabel, initialCards, numberStops, tripDates } from "./tripDays";
@@ -810,7 +811,8 @@ export default function TripDetailPage() {
         </div>
       )}
 
-      <header className="mb-6 mt-4 flex items-start justify-between gap-3">
+      {/* 모바일에서는 버튼을 제목 아래로 내려 제목이 좁아지지 않게 한다. */}
+      <header className="mb-6 mt-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`h-3 w-3 rounded-full ${tripColor(trip).dot}`} aria-hidden="true" />
@@ -823,7 +825,8 @@ export default function TripDetailPage() {
             {formatMonthDay(trip.start_date)} ~ {formatMonthDay(trip.end_date)} · {trip.nights}박 {trip.nights + 1}일
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
+          <PdfExportButton trip={trip} />
           <InviteButton trip={trip} />
         </div>
       </header>
