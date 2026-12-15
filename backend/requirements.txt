@@ -10,6 +10,8 @@ pydantic>=2
 Pillow>=10
 # 예약 확인서 PDF 쪽수 검증·텍스트 추출
 pypdf>=6.21.4
+# 여행 일정 PDF 내보내기(BSD). 글꼴은 Dockerfile의 fonts-nanum·fonts-ipafont-gothic을 쓴다.
+reportlab>=4.2,<6
 # 여행 정보 검색(RAG): pgvector 연동, 다국어 문장 임베딩(ONNX Runtime, CPU)
 # 모델·토크나이저는 HuggingFace 저장소의 ONNX 파일을 처음 쓸 때 내려받는다(guides/embeddings.py).
 pgvector>=0.3

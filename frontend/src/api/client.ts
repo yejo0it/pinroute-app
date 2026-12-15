@@ -245,6 +245,35 @@ export const getTripMembers = (tripId: number) =>
 export const createTripInvitation = (tripId: number, regenerate = false) =>
   api.post<TripInvitation>(`/trips/${tripId}/invitations/`, { regenerate }).then((res) => res.data);
 
+/** 여행 일정 PDF 내려받기. 파일 이름은 서버가 정한다(Content-Disposition). */
+export async function downloadTripPdf(tripId: number): Promise<void> {
+  const res = await api.get<Blob>(`/trips/${tripId}/export/pdf/`, { responseType: "blob", timeout: 30000 }).catch(
+    async (error: unknown) => {
+      // 오류 응답도 Blob으로 오므로 JSON으로 바꿔 toErrorMessage가 읽을 수 있게 한다.
+      const data = isAxiosError(error) ? error.response?.data : undefined;
+      if (isAxiosError(error) && error.response && data instanceof Blob) {
+        try {
+          error.response.data = JSON.parse(await data.text());
+        } catch {
+          error.response.data = undefined;
+        }
+      }
+      throw error;
+    },
+  );
+  const header = String(res.headers["content-disposition"] ?? "");
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+  const filename = encoded ? decodeURIComponent(encoded) : `trip-${tripId}-itinerary.pdf`;
+  const url = URL.createObjectURL(res.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** 일행 내보내기(만든 회원) 또는 나가기(내 id) */
 export const removeTripMember = (tripId: number, userId: number) =>
   api.delete<void>(`/trips/${tripId}/members/${userId}/`);
