@@ -416,7 +416,7 @@ class MyPageTests(PhoneVerificationMixin, APITestCase):
         token = self.email_token("New@Example.com")
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["new@example.com"])
-        self.assertEqual(mail.outbox[0].subject, "[ㅌㅌ]이메일 인증")
+        self.assertEqual(mail.outbox[0].subject, "[트립, 트립!]이메일 인증")
         self.assertIn("안녕하세요. 여행자님.", mail.outbox[0].body)
         self.assertIn("등록하신 이메일 주소(new@example.com)", mail.outbox[0].body)
         self.assertIn("변경 이메일 인증하기", mail.outbox[0].alternatives[0][0])
