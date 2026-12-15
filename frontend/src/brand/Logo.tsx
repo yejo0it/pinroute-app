@@ -1,19 +1,20 @@
 /**
- * ㅌㅌ 로고 (디자인 핸드오프 1b "경로로 쓴 P").
- * 출발점에서 올라간 경로가 한 바퀴 돌아 P를 만들고, 오른쪽 아래 작은 점이 다음 목적지다.
+ * 트립, 트립! 브랜드 아이콘. 타일 안에 "TRIP"을 두 줄로 쓴다(public/favicon.svg와 같은 모양).
+ * 두 줄의 폭은 textLength로 고정해 글꼴이 달라도 타일 안에 맞게 들어간다.
  */
-
-const MARK_PATH = "M22 50 L22 14 L33 14 A11 11 0 0 1 33 36 L22 36";
 
 interface PinRouteMarkProps {
   size?: number;
-  /** 경로·출발점 색 (색 배경 위 #FFFFFF, 흰 배경 위 #4F46E5) */
+  /** 윗줄 색 (색 배경 위 #FFFFFF, 흰 배경 위 #4F46E5) */
   color?: string;
+  /** 아랫줄 색 (색 배경 위 인디고-200, 흰 배경 위 인디고-400) */
+  accent?: string;
   className?: string;
 }
 
-/** 마크만. color는 경로·출발점 색(색 배경 위 #FFFFFF, 흰 배경 위 #4F46E5). */
-export function PinRouteMark({ size = 64, color = "#FFFFFF", className = "" }: PinRouteMarkProps) {
+/** 마크만("TRIP / TRIP"). color는 윗줄, accent는 아랫줄 색이다. */
+export function PinRouteMark({ size = 64, color = "#FFFFFF", accent = "#C7D2FE", className = "" }: PinRouteMarkProps) {
+  const line = { x: 32, textAnchor: "middle", textLength: 46, lengthAdjust: "spacingAndGlyphs", fontSize: 22 } as const;
   return (
     <svg
       width={size}
@@ -23,16 +24,14 @@ export function PinRouteMark({ size = 64, color = "#FFFFFF", className = "" }: P
       aria-hidden="true"
       focusable="false"
     >
-      <path
-        d={MARK_PATH}
-        fill="none"
-        stroke={color}
-        strokeWidth="5.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="22" cy="50" r="5" fill={color} />
-      <circle cx="44" cy="50" r="3.5" fill="#A5B4FC" />
+      <g fontFamily="Pretendard, Arial, Helvetica, sans-serif" fontWeight={800}>
+        <text {...line} y={29} fill={color}>
+          TRIP
+        </text>
+        <text {...line} y={51} fill={accent}>
+          TRIP
+        </text>
+      </g>
     </svg>
   );
 }
@@ -55,24 +54,28 @@ export function PinRouteAppIcon({ size = 112, inverse = false, className = "" }:
       } ${className}`}
       style={{ width: size, height: size, borderRadius: size * 0.268 }}
     >
-      <PinRouteMark size={size * 0.75} color={inverse ? "#4F46E5" : "#FFFFFF"} />
+      <PinRouteMark
+        size={size}
+        color={inverse ? "#4F46E5" : "#FFFFFF"}
+        accent={inverse ? "#818CF8" : "#C7D2FE"}
+      />
     </span>
   );
 }
 
-/** 워드마크 "ㅌ" + "ㅌ". tone="light"는 색 배경 위(흰색 + 인디고-200). */
+/** 워드마크 "트립, " + "트립!". tone="light"는 색 배경 위(흰색 + 인디고-200). */
 interface PinRouteWordmarkProps {
   tone?: "dark" | "light";
   className?: string;
 }
 
 export function PinRouteWordmark({ tone = "dark", className = "" }: PinRouteWordmarkProps) {
-  const [pin, route] =
+  const [first, second] =
     tone === "light" ? ["text-white", "text-indigo-200"] : ["text-slate-900", "text-indigo-600"];
   return (
-    <span className={`font-brand font-extrabold tracking-[-0.03em] ${className}`}>
-      <span className={pin}>ㅌ</span>
-      <span className={route}>ㅌ</span>
+    <span className={`whitespace-nowrap font-brand font-extrabold tracking-[-0.03em] ${className}`}>
+      <span className={first}>트립, </span>
+      <span className={second}>트립!</span>
     </span>
   );
 }

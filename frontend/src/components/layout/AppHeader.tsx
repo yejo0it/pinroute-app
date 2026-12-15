@@ -2,7 +2,7 @@ import { Link, NavLink } from "react-router-dom";
 import { mediaUrl } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import LogoutButton from "../../auth/LogoutButton";
-import { PinRouteAppIcon, PinRouteWordmark } from "../../brand/Logo";
+import { PinRouteWordmark } from "../../brand/Logo";
 import { ROUTES } from "../../routes";
 import type { AuthUser } from "../../types/api";
 import Avatar from "./Avatar";
@@ -39,9 +39,8 @@ export default function AppHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-4 sm:gap-6 sm:px-6">
-        <Link to={ROUTES.HOME} className="flex shrink-0 items-center gap-2" aria-label="ㅌㅌ 홈">
-          <PinRouteAppIcon size={30} />
-          <PinRouteWordmark className="hidden text-[32px] leading-none sm:inline" />
+        <Link to={ROUTES.HOME} className="flex shrink-0 items-center" aria-label="트립, 트립! 홈">
+          <PinRouteWordmark className="text-[20px] leading-none sm:text-[24px]" />
         </Link>
 
         <nav aria-label="주 메뉴" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">

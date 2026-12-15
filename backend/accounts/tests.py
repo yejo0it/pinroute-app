@@ -579,7 +579,7 @@ class SocialLinkTests(APITestCase):
         with mock.patch.object(SocialAccount.objects, "filter", return_value=SocialAccount.objects.none()):
             response = self.link()
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
-        self.assertEqual(response.data, {"detail": "이미 다른 ㅌㅌ 계정에 연결된 카카오 계정이에요."})
+        self.assertEqual(response.data, {"detail": "이미 다른 트립, 트립! 계정에 연결된 카카오 계정이에요."})
         self.assertFalse(self.user.social_accounts.exists())
 
     def test_cannot_link_account_of_other_user(self):

@@ -1,5 +1,5 @@
 import { useState, type InputHTMLAttributes, type ReactNode } from "react";
-import { PinRouteAppIcon, PinRouteMark, PinRouteWordmark } from "../brand/Logo";
+import { PinRouteAppIcon, PinRouteWordmark } from "../brand/Logo";
 
 interface AuthLayoutProps {
   title: string;
@@ -15,16 +15,10 @@ export default function AuthLayout({ title, description, children }: AuthLayoutP
   return (
     <div className="flex min-h-screen bg-white">
       <aside className="relative hidden flex-1 items-center justify-center overflow-hidden bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-600 lg:flex">
-        {/* 배경의 큰 마크 — 브랜드 패턴으로 은은하게만 보이게 한다. */}
-        <PinRouteMark
-          size={560}
-          className="pointer-events-none absolute -bottom-32 -right-32 opacity-10"
-        />
         <div className="relative flex flex-col items-center gap-6 text-center">
           <PinRouteAppIcon size={112} inverse className="shadow-[0_14px_36px_rgba(30,27,75,0.35)]" />
           <div>
             <PinRouteWordmark tone="light" className="text-[40px] leading-none" />
-            <p className="mt-3 text-xl font-bold text-indigo-200">Trip, Trip!</p>
             <p className="mt-10 text-2xl font-bold text-white">일상에서 여행으로.</p>
             <p className="mt-3 text-base text-indigo-100">AI와 함께 계획하고, 여행하고, 기록하세요.</p>
           </div>

@@ -235,7 +235,7 @@ export default function ReservationTripWizard({ onComplete, onBack }: Reservatio
             </div>
             {unknownAirports.length > 0 && (
               <p className="mt-1.5 text-xs text-amber-600">
-                ㅌㅌ 목록에 없는 공항({unknownAirports.join(", ")})은 여행지로 넣지 않았어요. 필요하면 직접 추가해 주세요.
+                트립, 트립! 목록에 없는 공항({unknownAirports.join(", ")})은 여행지로 넣지 않았어요. 필요하면 직접 추가해 주세요.
               </p>
             )}
           </section>
