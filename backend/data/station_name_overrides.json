@@ -1,10 +1,3 @@
 {
-  "_note": "NAVITIME node_id -> 사람이 직접 확인한 한국어 역 이름. Wikidata 데이터(station_names_ja_ko.json)보다 먼저 쓴다. 확인한 이름만 추가하고, 출처를 source에 적는다.",
-  "00009396": {
-    "ko": "하네다공항 제1터미널역",
-    "ja": "羽田空港第1ターミナル駅",
-    "line": "도쿄 모노레일 하네다공항선",
-    "source": "한국어 여행 안내(JEEPE, https://www.jeepe.jp/ko/articles/tokyo-haneda-airport-1450)의 '도쿄 모노레일 하네다공항 제1터미널역' 표기. Wikidata는 이 역을 '하네다 공항 제1빌딩역'(옛 이름)으로 두고 있어 이쪽을 우선한다.",
-    "verified": "2026-10-20"
-  }
+  "_note": "NAVITIME node_id -> 사람이 직접 확인한 한국어 역 이름(NAVITIME_TRANSLATE_NAMES=1일 때만 쓴다). node_id는 NAVITIME 응답 데이터라 이용규약(제5조 제5항 저장 금지) 확인 전까지 항목을 두지 않는다. 확인 후 추가할 때는 출처를 source에 적는다."
 }

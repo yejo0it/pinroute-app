@@ -3,7 +3,10 @@
 
 구간마다 한 가지 수단만 고른다:
 1. 도보 20분 이하(Google Routes 도보) → 도보
-2. 일본 → NAVITIME 대중교통(노선·승하차역·시각·요금). 그 밖의 지원 지역 → Google Routes 대중교통(노선·승하차 정류장·정류장 수)
+2. 일본 → NAVITIME 대중교통(노선·승하차역·시각·요금). 월 500건 무료 한도 때문에 처음에는 '상세 경로 확인하기'(lazy)로만 두고,
+   사용자가 그 구간을 펼칠 때 그 구간 하나만 조회한다(load_transit_leg). 조회할 수 없으면(한도·장애·키 없음) 아래 3과
+   Google 지도 대중교통 경로 링크(maps_url)를 준다.
+   그 밖의 지원 지역 → Google Routes 대중교통(노선·승하차 정류장·정류장 수)
 3. 대중교통 정보가 없으면 자동차(택시) 이동 시간, 그것도 없으면 도보, 모두 없으면 '경로 없음'
 이동 시간·노선은 Google·NAVITIME이 돌려준 값만 쓰고, 정보가 없으면 만들어 채우지 않는다.
 
@@ -15,16 +18,19 @@
 """
 
 import re
+import threading
+from contextlib import contextmanager
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import DatabaseError
 
 from . import routes
 from . import transit as navitime
 from .itinerary_planner import entry_point, exit_point, stay_minutes
-from . import untranslated
 from .line_names import korean_line_and_type
 from .station_names import (
     display_station,
@@ -66,7 +72,6 @@ def _walk_step(minutes, meters, start="", target=""):
 # --------------------------------------------------------------------------- #
 
 
-_HANGUL = re.compile(r"[가-힣]")
 
 
 def _coord(point):
@@ -78,11 +83,22 @@ def _is_station(point):
     return "station" in (point.get("node_types") or [])
 
 
+def _translate_names():
+    """
+    NAVITIME 응답의 역·노선·운영사·출구 이름을 한국어로 바꿀지. 기본은 원문 그대로다(NAVITIME_TRANSLATE_NAMES=0):
+    이용규약 제5조 제7항이 데이터의 개변·번역을 금지해, 허용 여부를 확인할 때까지 변환 기능은 두되 적용하지 않는다.
+    """
+    return bool(getattr(settings, "NAVITIME_TRANSLATE_NAMES", False))
+
+
 def _point_text(point):
-    """문장용 지점 표기: 역은 '시부야역(渋谷駅) 동쪽 출구', 그 밖의 지점은 이름 그대로(정류장 등)."""
+    """문장용 지점 표기: 역은 '시부야역(渋谷駅) 동쪽 출구', 그 밖의 지점은 이름 그대로(정류장 등). 원문 모드는 '渋谷 東口'."""
     name = point.get("name", "")
     if not _is_station(point):
         return name
+    if not _translate_names():
+        gateway = point.get("gateway", "")
+        return f"{name} {gateway}" if gateway else name
     lat, lng = _coord(point)
     text = display_station(name, lat, lng, point.get("node_id"))
     gateway = korean_gateway(point.get("gateway", ""))
@@ -108,26 +124,42 @@ def _navitime_walk(index, sections, minutes, meters, start):
 
 
 def _navitime_transit(section, board, alight, minutes, start):
-    """탑승 구간: 노선·운영사·행선지·역(한국어 + 원어)·역 번호·환승 시간."""
+    """탑승 구간: 노선·운영사·행선지·역·역 번호·환승 시간. 이름은 기본적으로 NAVITIME 원문 그대로다(_translate_names)."""
     transport = section.get("transport") or {}
     links = transport.get("links") or [{}]
     first, last = links[0], links[-1]
     from_name = first.get("from", {}).get("name") or board.get("name", "")
     to_name = last.get("to", {}).get("name") or alight.get("name", "")
+    company = transport.get("company", {}).get("name", "")
+    destination = (first.get("destination") or {}).get("name", "")
+    transfer_seconds = int(section.get("transfer_seconds") or 0)
+    if _translate_names():
+        return _translated_transit(section, transport, first, last, board, alight, from_name, to_name, company,
+                                   destination, transfer_seconds, minutes, start)
+    # 원문 그대로(번역·정규화·종별 분리 없이). 행선지는 화면 문장용으로 '行'만 붙인다.
+    raw_line = transport.get("name") or section.get("line_name", "")
+    return {
+        "type": "transit", "minutes": minutes, "start_time": start,
+        "line_name": raw_line, "line_name_ja": raw_line, "train_type": "", "train_type_ja": "",
+        "line_color": transport.get("color") or DEFAULT_LINE_COLOR,
+        "operator": company, "operator_ja": company,
+        "from_stop": from_name, "from_stop_ja": from_name, "to_stop": to_name, "to_stop_ja": to_name,
+        "from_number": _numbers(board, "departure"), "to_number": _numbers(alight, "arrival"),
+        "direction": f"{destination}行" if destination else "", "direction_ja": f"{destination}行" if destination else "",
+        "transfer_minutes": round(transfer_seconds / 60) if transfer_seconds >= 30 else None,
+        "stop_count": 0,
+    }
+
+
+def _translated_transit(section, transport, first, last, board, alight, from_name, to_name, company, destination,
+                        transfer_seconds, minutes, start):
+    """한국어 변환을 켠 경우(NAVITIME_TRANSLATE_NAMES=1): 역(Wikidata 데이터)·노선(사전)·운영사 이름을 한국어로 바꾼다."""
     from_lat, from_lng = _coord(board)
     to_lat, to_lng = _coord(alight)
     from_ko, from_ja = station_labels(from_name, from_lat, from_lng, board.get("node_id") or first.get("from", {}).get("id"))
     to_ko, to_ja = station_labels(to_name, to_lat, to_lng, alight.get("node_id") or last.get("to", {}).get("id"))
     line = korean_line_and_type(transport.get("name") or section.get("line_name", ""), transport.get("type", ""))
-    company = transport.get("company", {}).get("name", "")
-    destination = (first.get("destination") or {}).get("name", "")
     dest_ko = korean_station(destination) if destination else None
-    if destination and not dest_ko:
-        untranslated.record_station(destination)  # 행선지는 이름만 있다
-    raw_line = transport.get("name") or section.get("line_name", "")
-    if raw_line and not _HANGUL.search(line["line_name"]):
-        untranslated.record_line(raw_line, company)
-    transfer_seconds = int(section.get("transfer_seconds") or 0)
     return {
         "type": "transit",
         "minutes": minutes,
@@ -282,6 +314,27 @@ def parse_google_transit(payload, tz, depart_minute, with_times):
 # --------------------------------------------------------------------------- #
 
 
+def maps_transit_url(origin, destination):
+    """Google 지도 대중교통 경로 링크(Maps URLs: API 키·과금 없음). NAVITIME으로 조회하지 못한 일본 구간의 대체 안내."""
+    query = urllib.parse.urlencode({
+        "api": 1, "origin": f"{origin[0]},{origin[1]}", "destination": f"{destination[0]},{destination[1]}",
+        "travelmode": "transit",
+    })
+    return f"https://www.google.com/maps/dir/?{query}"
+
+
+def transit_key(origin, destination, day, minute, with_times, exact=False):
+    """
+    NAVITIME 상세 경로 한 건의 구분 키(응답 캐시용이 아니다). 화면은 이 값이 바뀌면 펼쳐 둔 상세 경로를 버리고,
+    서버는 같은 구간 동시 조회를 막는 잠금에 쓴다.
+    출발지·도착지·출발 시각(평일/토/일 + 30분 단위, 항공편 도착 직후는 정확한 일시)이 바뀌면 다른 키가 된다.
+    """
+    depart = minute if minute is not None else DEFAULT_DEPART_MIN
+    daytype = "weekday" if day.weekday() < 5 else ("sat" if day.weekday() == 5 else "sun")
+    bucket = f"{day.isoformat()}T{depart}" if exact else f"{daytype}-{depart // 30 * 30:04d}"
+    return f"navitime:{origin[0]:.5f},{origin[1]:.5f}:{destination[0]:.5f},{destination[1]:.5f}:{bucket}:{int(with_times)}"
+
+
 def _cache_key(origin, destination, minute, with_times, exact_day=None):
     """exact_day: 정확한 출발 일시로 찾는 구간(항공편 도착 직후)의 날짜. 날짜·분이 바뀌면 다른 키가 되어 다시 찾는다."""
     if exact_day is not None:
@@ -291,24 +344,144 @@ def _cache_key(origin, destination, minute, with_times, exact_day=None):
     return f"leg:{origin[0]:.5f},{origin[1]:.5f}:{destination[0]:.5f},{destination[1]:.5f}:{bucket}:{int(with_times)}"
 
 
-def build_leg(origin, destination, day, minute, budget, transit_budget, exact=False):
+def build_leg(origin, destination, day, minute, budget, transit_block=navitime.DISABLED, exact=False):
     """
     origin→destination 구간의 이동 정보(수단·소요·단계). 계산할 수 없으면 None(지원 지역 밖·같은 지점).
     경로를 찾지 못하면 {"status": "not_found"}.
     minute: 출발 시각(분). 모르면 None이며, 단계별 시각은 비운다.
+    transit_block: 일본 대중교통을 조회할 수 없는 이유(None이면 조회할 수 있어 '상세 경로 확인하기'로 둔다).
     exact: day·minute를 30분 단위로 묶지 않고 그대로 쓴다(항공편 도착 일시).
     """
-    country = routes.service_area(origin)
-    if country is None or routes.service_area(destination) is None or origin == destination:
+    country, destination_country = routes.service_area(origin), routes.service_area(destination)
+    if country is None or destination_country is None or origin == destination:
         return None
     with_times = minute is not None
+    if country != destination_country:
+        country = None  # 나라를 넘는 구간은 대중교통을 찾지 않는다(자동차·도보만)
+    elif country == "JP":
+        return _japan_leg(origin, destination, day, minute, budget, transit_block, exact)
     key = _cache_key(origin, destination, minute, with_times, day if exact else None)
     hit = cache.get(key)
     if hit is not None:
         return hit
     depart = minute if minute is not None else DEFAULT_DEPART_MIN
-    leg = _compute(origin, destination, day, depart, with_times, country, budget, transit_budget, exact)
+    leg = _compute(origin, destination, day, depart, with_times, country, budget, exact)
     cache.set(key, leg, settings.ROUTES_CACHE_TTL_SECONDS)
+    return leg
+
+
+def _japan_leg(origin, destination, day, minute, budget, transit_block, exact):
+    """
+    일본 구간: 도보로 짧으면 도보. 아니면 NAVITIME을 부르지 않고 '상세 경로 확인하기'(lazy)로 둔다.
+    NAVITIME을 쓸 수 없으면(키 없음·꺼짐·이번 달 한도 소진) 자동차·도보 + Google 지도 링크.
+    NAVITIME 응답은 이용규약(제5조 제5항)에 따라 캐시하지 않으므로 여기서 이전 조회 결과를 찾지 않는다.
+    """
+    walk = _matrix_leg(origin, destination, "WALK", budget)
+    if walk and walk.seconds <= WALK_ONLY_MAX_MIN * 60:
+        return _walk_leg(walk)
+    key = transit_key(origin, destination, day, minute, minute is not None, exact)
+    if transit_block is None:
+        return {"status": "ok", "mode": "transit", "lazy": True, "total_minutes": 0, "fare_label": None, "steps": [],
+                "transit_key": key, "maps_url": maps_transit_url(origin, destination)}
+    return _fallback_leg(origin, destination, walk, budget, key, transit_block)
+
+
+def _walk_leg(walk):
+    minutes = max(1, round(walk.seconds / 60))
+    return {"status": "ok", "mode": "walk", "total_minutes": minutes, "fare_label": None,
+            "steps": [_walk_step(minutes, walk.meters)]}
+
+
+def _fallback_leg(origin, destination, walk, budget, key, reason):
+    """NAVITIME 대신: 자동차(택시) → 도보 → 경로 없음 + Google 지도 대중교통 링크와 조회하지 못한 이유."""
+    leg = _drive_or_walk(origin, destination, walk, budget)
+    return {**leg, "transit_key": key, "transit_error": reason, "maps_url": maps_transit_url(origin, destination)}
+
+
+def _drive_or_walk(origin, destination, walk, budget):
+    drive = _matrix_leg(origin, destination, "DRIVE", budget)
+    if drive:
+        minutes = max(1, round(drive.seconds / 60))
+        return {"status": "ok", "mode": "drive", "total_minutes": minutes, "fare_label": None,
+                "steps": [{"type": "drive", "minutes": minutes, "meters": drive.meters, "start_time": "",
+                           "description": f"택시·차량 {minutes}분 · {format_distance(drive.meters)}"}]}
+    if walk:
+        return _walk_leg(walk)
+    return {"status": NOT_FOUND, "mode": "transit", "total_minutes": 0, "fare_label": None, "steps": []}
+
+
+# 같은 구간을 동시에 펼쳐도(여러 탭·여러 Gunicorn worker) NAVITIME을 한 번만 부른다. 응답은 저장·공유하지 않고,
+# 이미 조회 중이면 기다렸다가 다시 부르지 않고 '조회 중'(IN_PROGRESS)으로 바로 돌려준다(끝난 직후 같은 구간을 또 부르지 않도록).
+_inflight_lock = threading.Lock()
+_inflight = set()
+
+
+@contextmanager
+def _single_flight(key):
+    """
+    같은 구간 키의 조회를 하나만 실행한다. 잡았으면 True, 다른 요청이 조회 중이면 False.
+    - 프로세스 안: 조회 중인 키 집합(DB를 거치지 않는다)
+    - 여러 worker: DB 고유 키 임대 잠금(trips.transit.acquire_lock). 기다리지 않는다.
+    성공·실패·타임아웃·예외 모두 finally에서 푼다. worker가 죽어 남은 잠금은 LOCK_SECONDS 뒤 만료된다.
+    """
+    with _inflight_lock:
+        busy = key in _inflight
+        if not busy:
+            _inflight.add(key)
+    if busy:
+        yield False
+        return
+    owner = None
+    try:
+        owner = navitime.acquire_lock(key)
+        yield owner is not None
+    finally:
+        try:
+            if owner is not None:
+                navitime.release_lock(key, owner)
+        except DatabaseError:
+            pass  # DB 장애면 잠금은 만료 시각이 지나 풀린다
+        finally:
+            with _inflight_lock:
+                _inflight.discard(key)
+
+
+def load_transit_leg(origin, destination, day, minute, user_id, budget, exact=False):
+    """
+    사용자가 펼친 일본 구간 하나의 NAVITIME 대중교통 경로. 펼칠 때마다 새로 조회한다(이용규약상 응답을 캐시하지 않는다).
+    한도 소진·장애·타임아웃·경로 없음·키 없음·같은 구간 조회 중이면 자동차·도보 정보 + Google 지도 링크와
+    이유(transit_error)를 돌려준다. 저장된 일정은 바꾸지 않는다.
+    """
+    with_times = minute is not None
+    key = transit_key(origin, destination, day, minute, with_times, exact)
+
+    def fallback(reason):
+        return _fallback_leg(origin, destination, _matrix_leg(origin, destination, "WALK", budget), budget, key, reason)
+
+    if not navitime.enabled():
+        return fallback(navitime.DISABLED)
+    with _single_flight(key) as acquired:
+        if not acquired:
+            return fallback(navitime.IN_PROGRESS)
+        if not navitime.mock():
+            try:
+                navitime.reserve(user_id)
+            except navitime.TransitBudgetExceeded as exc:
+                return fallback(exc.reason)
+        depart = minute if minute is not None else DEFAULT_DEPART_MIN
+        payload = navitime.request(origin, destination, navitime.start_time_for(day, depart, exact))
+    if payload is None:
+        return fallback("error")
+    route = parse_navitime(payload, with_times)
+    if route is None:
+        return fallback(NOT_FOUND)
+    leg = {"status": "ok", "mode": "transit", "total_minutes": route["total_minutes"],
+           "fare_label": route["fare_label"], "steps": route["steps"], "transit_key": key,
+           "maps_url": maps_transit_url(origin, destination)}
+    if payload.get("mock"):
+        leg["mock"] = True  # 개발용 모의 경로
+    else:
+        leg["provider"] = "navitime"  # 화면에 '경로 정보 제공: NAVITIME' 출처 표기
     return leg
 
 
@@ -320,47 +493,16 @@ def _matrix_leg(origin, destination, mode, budget):
     return result.get((0, 1))
 
 
-def _compute(origin, destination, day, depart, with_times, country, budget, transit_budget, exact=False):
+def _compute(origin, destination, day, depart, with_times, country, budget, exact=False):
+    """일본 밖 지원 지역: 도보 20분 이하 → 도보, 아니면 Google 대중교통 → 자동차 → 도보 → 경로 없음(기존과 같다)."""
     walk = _matrix_leg(origin, destination, "WALK", budget)
     if walk and walk.seconds <= WALK_ONLY_MAX_MIN * 60:
-        minutes = max(1, round(walk.seconds / 60))
-        return {"status": "ok", "mode": "walk", "total_minutes": minutes, "fare_label": None,
-                "steps": [_walk_step(minutes, walk.meters)]}
-
-    route = None
-    if country == "JP":
-        route = _navitime_route(origin, destination, day, depart, with_times, transit_budget, exact)
-    else:
-        route = _google_transit(origin, destination, day, depart, with_times, country, budget)
+        return _walk_leg(walk)
+    route = _google_transit(origin, destination, day, depart, with_times, country, budget) if country else None
     if route:
         return {"status": "ok", "mode": "transit", "total_minutes": route["total_minutes"],
                 "fare_label": route["fare_label"], "steps": route["steps"]}
-
-    drive = _matrix_leg(origin, destination, "DRIVE", budget)
-    if drive:
-        minutes = max(1, round(drive.seconds / 60))
-        return {"status": "ok", "mode": "drive", "total_minutes": minutes, "fare_label": None,
-                "steps": [{"type": "drive", "minutes": minutes, "meters": drive.meters, "start_time": "",
-                           "description": f"택시·차량 {minutes}분 · {format_distance(drive.meters)}"}]}
-    if walk:
-        minutes = max(1, round(walk.seconds / 60))
-        return {"status": "ok", "mode": "walk", "total_minutes": minutes, "fare_label": None,
-                "steps": [_walk_step(minutes, walk.meters)]}
-    return {"status": NOT_FOUND, "mode": "transit", "total_minutes": 0, "fare_label": None, "steps": []}
-
-
-def _navitime_route(origin, destination, day, depart, with_times, transit_budget, exact=False):
-    """NAVITIME 대중교통 경로 한 건(월 호출 한도·응답 헤더의 남은 횟수를 지킨다). 정보가 없으면 None."""
-    if not navitime.enabled():
-        return None
-    try:
-        transit_budget.take()
-    except navitime.TransitBudgetExceeded:
-        return None
-    payload, remaining = navitime._request(origin, destination, navitime.start_time_for(day, depart, exact))
-    if remaining is not None:
-        cache.set("navitime:remaining", remaining, 60 * 60 * 24)
-    return parse_navitime(payload, with_times) if payload else None
+    return _drive_or_walk(origin, destination, walk, budget)
 
 
 def _google_transit(origin, destination, day, depart, with_times, country, budget):
@@ -420,6 +562,25 @@ def outbound_arrivals(trip, items):
     return arrivals
 
 
+def leg_request(previous, current, day, arrivals=None):
+    """
+    '직전 카드 → 이 카드' 구간의 (출발지, 도착지, 날짜, 출발 분 또는 None, exact). 계산할 수 없으면 None.
+    가는 편 항공편 다음 구간은 도착 공항의 현지 도착 일시로 찾는다(day_legs·load_transit_leg가 같은 기준을 쓴다).
+    """
+    if current.kind == "flight":
+        return None
+    origin = exit_point({"stops": previous.stops})
+    destination = entry_point({"stops": current.stops})
+    if origin is None or destination is None:
+        return None
+    if arrivals and previous.id in arrivals:
+        landed = arrivals[previous.id]
+        if landed is None:  # 출발 시각을 도착 시각으로 쓰지 않는다.
+            return origin, destination, day, None, False
+        return origin, destination, landed.date(), landed.hour * 60 + landed.minute, True
+    return origin, destination, day, _departure_minute(previous), False
+
+
 def day_legs(items, day, user_id=None, arrivals=None):
     """
     items: 그날 일정(순서대로). 두 번째 카드부터 '직전 카드 → 이 카드' 구간을 계산한다.
@@ -427,35 +588,32 @@ def day_legs(items, day, user_id=None, arrivals=None):
     arrivals: 가는 편 카드의 현지 도착 일시(outbound_arrivals). 다음 날 도착하면 도착한 날짜의 시간표로 찾는다.
     돌려주는 값: [{"from_item_id", "to_item_id", "status", "mode", "total_minutes", "fare_label", "steps"}]
     (지원 지역 밖·계산할 수 없는 구간은 빠진다)
+    일본 대중교통은 여기서 NAVITIME을 부르지 않는다(펼칠 때 load_transit_leg). 이번 달 한도를 다 썼거나 쓸 수 없으면
+    처음부터 자동차·도보 + Google 지도 링크로 보여준다.
     """
     if not routes.enabled():
         return []
-    budget, transit_budget = routes.Budget(user_id), navitime.TransitBudget()
+    budget = routes.Budget(user_id)
+    if not navitime.enabled():
+        transit_block = navitime.DISABLED
+    elif navitime.exhausted():
+        transit_block = navitime.MONTHLY_LIMIT
+    else:
+        transit_block = None
     jobs = []
     for previous, current in zip(items, items[1:]):
-        if current.kind == "flight":
-            continue
-        origin = exit_point({"stops": previous.stops})
-        destination = entry_point({"stops": current.stops})
-        if origin is None or destination is None:
-            continue
-        jobs.append((previous, current, origin, destination))
+        request = leg_request(previous, current, day, arrivals)
+        if request is not None:
+            jobs.append((previous, current, request))
 
     def run(job):
-        previous, current, origin, destination = job
-        if arrivals and previous.id in arrivals:
-            landed = arrivals[previous.id]
-            if landed is None:  # 출발 시각을 도착 시각으로 쓰지 않는다.
-                return build_leg(origin, destination, day, None, budget, transit_budget)
-            return build_leg(
-                origin, destination, landed.date(), landed.hour * 60 + landed.minute, budget, transit_budget, exact=True
-            )
-        return build_leg(origin, destination, day, _departure_minute(previous), budget, transit_budget)
+        origin, destination, leg_day, minute, exact = job[2]
+        return build_leg(origin, destination, leg_day, minute, budget, transit_block, exact=exact)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(run, jobs))
     return [
         {"from_item_id": previous.id, "to_item_id": current.id, **leg}
-        for (previous, current, _, _), leg in zip(jobs, results)
+        for (previous, current, _), leg in zip(jobs, results)
         if leg is not None
     ]

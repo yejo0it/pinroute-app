@@ -19,7 +19,6 @@ from datetime import date
 from itertools import combinations, permutations
 
 from . import routes
-from . import transit as navitime
 from .itinerary_planner import (
     MAX_STAY,
     MIN_STAY,
@@ -36,6 +35,10 @@ WALK_PREFERRED_MIN = 20  # 이 시간 이하의 도보는 대중교통보다 우
 WALK_PENALTY = 1.6  # 긴 도보 가중치
 TRANSIT_OVERHEAD_MIN = 8  # 대기·환승 부담(순서 비교용, 화면에는 표시하지 않음)
 DRIVE_OVERHEAD_MIN = 5
+# 일본 대중교통 추정: Google은 일본 대중교통을 주지 않고 NAVITIME은 여행 상세에서 펼칠 때만 조회하므로(월 500건 한도),
+# AI 일정에서는 도보로 갈 수 없는 일본 구간의 이동 시간을 '자동차 시간 + 이 값'으로 어림해 예상 도착·영업시간 확인에만 쓴다.
+# (역까지 걷기·대기·환승 몫. 화면에 대중교통 소요 시간으로 표시하지 않는다.)
+JP_TRANSIT_EXTRA_MIN = 10
 UNKNOWN_LEG_BASE_MIN = 25  # 이동 정보가 없는 구간의 순서 비교용 비용
 UNKNOWN_LEG_PER_KM = 10
 VIOLATION_PENALTY = 500
@@ -128,12 +131,12 @@ def format_minutes(value):
 
 @dataclass
 class LegChoice:
-    mode: str  # walk | transit | drive
+    mode: str  # walk | transit | drive | transit_estimate(일본 대중교통 추정, 표시하지 않음)
     seconds: int
     meters: int
     known: bool = True
     cost: float = 0.0  # 순서 비교용(분)
-    transfers: int = 0  # 대중교통 환승 횟수(NAVITIME 응답이 있을 때)
+    transfers: int = 0  # 대중교통 환승 횟수
 
 
 class LegTable:
@@ -150,7 +153,7 @@ class LegTable:
         return (round(point[0], 6), round(point[1], 6))
 
     def override(self, a, b, choice):
-        """최종 순서의 구간에 NAVITIME 대중교통 결과를 반영한다(순서를 정한 뒤에 쓴다)."""
+        """최종 순서의 구간 정보를 바꾼다(순서를 정한 뒤 일본 대중교통 추정을 반영할 때 쓴다)."""
         self._memo[(self._key(a), self._key(b))] = choice
 
     def leg(self, a, b):
@@ -353,36 +356,33 @@ def describe_legs(cards, table):
         # 자동차 시간은 순서를 정하는 기준일 뿐 사용자에게 보여주지 않는다. 도보·대중교통 정보가 없으면 '정보 없음'이다.
         if not leg.known or leg.mode == "drive":
             legs.append(None)
+        elif leg.mode == "transit_estimate":
+            # 일본 대중교통: 추정 시간은 보여주지 않고, 여행 상세에서 펼쳐 실제 경로를 확인하도록 안내한다.
+            legs.append({"mode": "transit", "minutes": None, "meters": None, "transfers": None, "detail_pending": True})
         else:
             legs.append({"mode": leg.mode, "minutes": max(1, round(leg.seconds / 60)) if leg.seconds else 0,
                          "meters": leg.meters, "transfers": leg.transfers})
     return legs
 
 
-def _fill_transit(day, cards, sim, table, transit_budget):
+def _estimate_japan_transit(cards, table):
     """
-    순서를 정한 뒤, 도보로 표시할 수 없는 구간(대중교통 정보 없음)의 대중교통 시간을 NAVITIME에서 가져와 반영한다.
-    호출은 최종 순서의 이어지는 구간만 한다. 반영한 구간이 있으면 True.
+    순서를 정한 뒤, 도보로 표시할 수 없어 자동차 시간만 있는 일본 구간을 대중교통 추정(자동차 시간 + JP_TRANSIT_EXTRA_MIN)으로
+    바꾼다. NAVITIME은 부르지 않는다(여행 상세에서 펼칠 때만 조회). 바꾼 구간이 있으면 True.
     """
-    wanted = []
+    changed = False
     for current, following in zip(cards, cards[1:]):
         a, b = exit_point(current), entry_point(following)
         if a is None or b is None:
             continue
         leg = table.leg(a, b)
-        if leg.known and leg.mode in ("walk", "transit"):
+        if leg.mode != "drive":
             continue
         if routes.service_area(a) != "JP" or routes.service_area(b) != "JP":
-            continue  # NAVITIME은 일본 구간만. 다른 나라는 Google 대중교통 결과를 쓴다
-        eta = sim.etas.get(card_key(current))
-        wanted.append((a, b, day, (eta if eta is not None else DAY_START_MIN + 60) + stay_minutes(current)))
-    if not wanted:
-        return False
-    changed = False
-    for (a, b, _, _), leg in zip(wanted, navitime.fetch_legs(wanted, transit_budget)):
-        if leg is not None:
-            table.override(a, b, LegChoice("transit", leg.minutes * 60, leg.meters, True, float(leg.minutes), leg.transfers))
-            changed = True
+            continue  # 다른 나라는 Google 대중교통 결과를 그대로 쓴다
+        extra = JP_TRANSIT_EXTRA_MIN * 60
+        table.override(a, b, LegChoice("transit_estimate", leg.seconds + extra, leg.meters, True, leg.cost + JP_TRANSIT_EXTRA_MIN))
+        changed = True
     return changed
 
 
@@ -403,13 +403,12 @@ def _fetch_tables(day, points, budget, country=None):
     return walk, transit, drive
 
 
-def plan_days(trip, days, user_id=None, budget=None, transit_budget=None):
+def plan_days(trip, days, user_id=None, budget=None):
     """
     제안을 반영한 days({date: [card]})에서, 새로 넣거나 옮긴 장소가 있는 날의 순서를 실제 이동 시간 기준으로 다시 정한다.
     days를 직접 바꾸고, 날짜별 구간 정보·예상 도착·경고를 담은 RoutePlan을 돌려준다.
     """
     budget = budget or routes.Budget(user_id)
-    transit_budget = transit_budget or navitime.TransitBudget()
     plans, reasons = {}, set()
     for day in sorted(days):
         cards = days[day]
@@ -443,8 +442,8 @@ def plan_days(trip, days, user_id=None, budget=None, transit_budget=None):
                 pinned = [card for card in middle if not any(card is other for other in free)]
                 sequence, sim = best_sequence(day, head, pinned, free, tail, anchor, table)
                 days[day] = head + sequence + tail
-                if _fill_transit(day, days[day], sim, table, transit_budget):
-                    # 대중교통 시간을 반영해 예상 도착과 영업시간 경고를 다시 계산한다(순서는 그대로).
+                if _estimate_japan_transit(days[day], table):
+                    # 일본 대중교통 추정을 반영해 예상 도착과 영업시간 경고를 다시 계산한다(순서는 그대로).
                     sim = simulate(day, head, sequence, tail, anchor, table)
                 legs = describe_legs(days[day], table)
                 # 순서를 정할 이동 시간 정보(자동차 시간 포함)가 하나라도 있었는지. 표시할 구간이 없어도 순서는 그 정보로 정했다.

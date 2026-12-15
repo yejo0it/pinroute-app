@@ -27,7 +27,7 @@ from rest_framework.views import APIView
 
 from guides import search as guide_search
 
-from . import ai_planner, ai_usage, chat_guard, legs, places, rag_policy, registration, route_planner
+from . import ai_planner, ai_usage, chat_guard, legs, places, rag_policy, registration, route_planner, routes
 from .cities import normalize_key, trip_center
 from .itinerary_planner import day_anchor, place_cards, trip_days
 from .models import ItineraryItem, PackingItem, Trip
@@ -390,7 +390,8 @@ class DayLegsView(APIView):
     """
     `GET /api/v1/trips/{id}/days/{YYYY-MM-DD}/legs/` — 그날 일정 카드 사이의 이동 구간(도보·대중교통·택시).
     두 번째 카드부터 '직전 카드 → 이 카드'를 계산해 돌려준다. 지원 지역 밖이거나 이동 시간 계산을 쓸 수 없으면 빈 목록이다.
-    결과는 저장하지 않고 서버가 잠깐 캐시한다(trips.legs).
+    결과는 저장하지 않고 Google 구간만 서버가 잠깐 캐시한다(trips.legs). 일본 대중교통은 NAVITIME을 부르지 않고
+    '상세 경로 확인하기'(lazy)로 돌려준다(펼칠 때 TransitLegView).
     """
 
     permission_classes = [IsAuthenticated]
@@ -407,6 +408,53 @@ class DayLegsView(APIView):
             return Response({"day": ["여행 기간 안의 날짜를 선택해 주세요."]}, status=status.HTTP_400_BAD_REQUEST)
         items = list(trip.itinerary_items.filter(day=day_value).order_by("order", "id"))
         return Response(legs.day_legs(items, day_value, request.user.id, legs.outbound_arrivals(trip, items)))
+
+
+class TransitLegSerializer(serializers.Serializer):
+    from_item_id = serializers.IntegerField()
+    to_item_id = serializers.IntegerField()
+
+
+class TransitLegView(APIView):
+    """
+    `POST /trips/{id}/days/{day}/legs/transit/` {from_item_id, to_item_id}
+    사용자가 펼친 일본 이동 구간 하나의 대중교통 상세 경로(NAVITIME). 다른 구간은 조회하지 않는다.
+    출발지·도착지·출발 시각은 저장된 일정에서 다시 계산한다(그사이 일정이 바뀌어 이어지는 구간이 아니면 409).
+    조회하지 못하면(한도·장애·키 없음) 자동차·도보 정보와 Google 지도 대중교통 링크를 돌려준다(200, transit_error).
+    NAVITIME 응답은 저장하지 않고(이용규약 제5조 제5항) 브라우저·중간 캐시도 저장하지 않도록 no-store로 보낸다.
+    저장된 일정(예상 도착 등)은 바꾸지 않는다.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "transit_leg"
+
+    def post(self, request, pk, day):
+        trip = accessible_trip(request, pk)
+        try:
+            day_value = date.fromisoformat(day)
+        except ValueError:
+            return Response({"day": ["날짜 형식이 올바르지 않아요."]}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = TransitLegSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ids = serializer.validated_data
+        items = list(trip.itinerary_items.filter(day=day_value).order_by("order", "id"))
+        index = next((i for i, item in enumerate(items) if item.id == ids["from_item_id"]), None)
+        if index is None or index + 1 >= len(items) or items[index + 1].id != ids["to_item_id"]:
+            return Response({"detail": "일정이 바뀌었어요. 이동 경로를 다시 불러와 주세요."}, status=status.HTTP_409_CONFLICT)
+        leg_request = legs.leg_request(items[index], items[index + 1], day_value, legs.outbound_arrivals(trip, items))
+        if leg_request is None:
+            return Response({"detail": "이동 경로를 계산할 수 없는 구간이에요."}, status=status.HTTP_400_BAD_REQUEST)
+        origin, destination, leg_day, minute, exact = leg_request
+        if routes.service_area(origin) != "JP" or routes.service_area(destination) != "JP":
+            return Response({"detail": "일본 대중교통 구간만 상세 경로를 따로 조회해요."}, status=status.HTTP_400_BAD_REQUEST)
+        leg = legs.load_transit_leg(
+            origin, destination, leg_day, minute, request.user.id, routes.Budget(request.user.id), exact=exact
+        )
+        return Response(
+            {"from_item_id": ids["from_item_id"], "to_item_id": ids["to_item_id"], **leg},
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 # 장소를 다시 검색해 바꿀 수 있는 카드 (직접·AI로 추가한 장소. 여행 등록 정보에서 만든 항공·숙소 카드는 제외)
@@ -880,8 +928,10 @@ class AiProposeView(APIView):
                         "time_label": card.get("time_label", ""),
                         "status": "new" if not card.get("id") else ("moved" if card.get("moved") else "same"),
                         "eta": _eta_text(route_plan, day, card),
+                        # 일본 대중교통 추정 이동 시간(자동차 + 여유)이 앞에 들어가 계산된 예상 도착(화면에 '추정'으로 안내)
+                        "eta_estimated": _eta_estimated(route_plan, day, index),
                     }
-                    for card in days[day]
+                    for index, card in enumerate(days[day])
                 ],
                 # 카드 i -> i+1 이동(도보·대중교통·자동차 분, 거리 m). 정보가 없는 구간은 null이다.
                 "legs": route_plan.days[day].legs if day in route_plan.days else [],
@@ -934,6 +984,13 @@ def _eta_text(route_plan, day, card):
         return ""
     minutes = plan.etas.get(route_planner.card_key(card))
     return route_planner.format_minutes(minutes) if minutes is not None else ""
+
+
+def _eta_estimated(route_plan, day, index):
+    """그날 index번째 카드보다 앞에 일본 대중교통 추정 구간(detail_pending)이 있는지."""
+    plan = route_plan.days.get(day)
+    legs = plan.legs if plan else []
+    return any(leg and leg.get("detail_pending") for leg in legs[:index])
 
 
 def _cited_sources(references, source_ids):

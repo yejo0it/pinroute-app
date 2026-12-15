@@ -15,7 +15,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ItineraryItem, ItineraryKind, ItineraryLeg } from "../types/api";
 import RouteLeg, { RouteLegSkeleton } from "./RouteLeg";
 import { PlaceCredit, PlaceThumb, hasCreditRow, hasPlacePhoto, usePlacePhoto } from "./PlacePhoto";
@@ -225,10 +225,35 @@ interface TripItineraryProps {
   /** 이동 구간: `${직전 카드 id}-${이 카드 id}` -> 구간. 없으면 구간을 그리지 않는다. */
   legs?: Map<string, ItineraryLeg>;
   legsLoading?: boolean;
+  /** 일본 대중교통 구간을 펼칠 때 그 구간의 상세 경로를 새로 조회한다 */
+  onLoadTransit?: (leg: ItineraryLeg) => Promise<ItineraryLeg>;
 }
 
+/** 펼친 일본 대중교통 구간의 상세 경로(펼친 동안만 보유). leg가 없으면 불러오는 중. sig: 펼칠 때 두 카드의 출발·도착 조건 */
+type OpenTransit = { key: string; sig: string; leg?: ItineraryLeg };
+
+/** 구간의 출발지·도착지·출발 시각을 정하는 두 카드의 값. 바뀌면(구간 목록을 다시 받기 전이라도) 펼친 상세 경로를 버린다. */
+const legSignature = (from?: ItineraryItem, to?: ItineraryItem) =>
+  JSON.stringify([
+    from?.day,
+    from?.time,
+    from?.expected_arrival,
+    from?.stay_minutes,
+    from?.stops.map((stop) => [stop.lat, stop.lng]),
+    to?.stops.map((stop) => [stop.lat, stop.lng]),
+  ]);
+
 /** 그날의 일정 카드 목록. 손잡이를 끌어(또는 키보드로) 순서를 바꾸고, x로 뺀다. 모두 저장된다. */
-export default function TripItinerary({ items, numbers, onReorder, onRemove, onEdit, legs, legsLoading }: TripItineraryProps) {
+export default function TripItinerary({
+  items,
+  numbers,
+  onReorder,
+  onRemove,
+  onEdit,
+  legs,
+  legsLoading,
+  onLoadTransit,
+}: TripItineraryProps) {
   // 펼친 이동 구간(기본은 모두 접힘)
   const [openLegs, setOpenLegs] = useState<Set<string>>(new Set());
   const toggleLeg = (key: string) =>
@@ -237,6 +262,65 @@ export default function TripItinerary({ items, numbers, onReorder, onRemove, onE
       if (!next.delete(key)) next.add(key);
       return next;
     });
+
+  // 일본 대중교통 상세 경로: NAVITIME 응답은 캐시·저장하지 않는다(이용규약). 펼친 동안만 들고, 접거나 화면을 떠나거나
+  // 출발지·도착지·출발 시각(transit_key)이 바뀌면 버린다. 다시 펼치면 새로 조회한다.
+  // 같은 구간의 요청이 아직 진행 중이면 새로 보내지 않고 그 응답을 기다린다(반복 클릭·접었다 바로 펼침).
+  const [openTransit, setOpenTransit] = useState<Map<string, OpenTransit>>(new Map());
+  const inFlight = useRef<Map<string, { key: string; request: Promise<ItineraryLeg> }>>(new Map());
+  const signatureOf = (pair: string) => {
+    const [from, to] = pair.split("-").map(Number);
+    return legSignature(
+      items.find((item) => item.id === from),
+      items.find((item) => item.id === to),
+    );
+  };
+  const toggleTransit = (pair: string, leg: ItineraryLeg) => {
+    const key = leg.transit_key ?? "";
+    const sig = signatureOf(pair);
+    if (openTransit.has(pair)) {
+      setOpenTransit((current) => {
+        const next = new Map(current);
+        next.delete(pair);
+        return next;
+      });
+      return;
+    }
+    setOpenTransit((current) => new Map(current).set(pair, { key, sig }));
+    let pending = inFlight.current.get(pair);
+    if (!pending || pending.key !== key) {
+      const request = (onLoadTransit ? onLoadTransit(leg) : Promise.reject(new Error("no loader")))
+        // 일정이 그사이 바뀌었거나 네트워크 오류: Google 지도 링크로 안내한다(다시 펼치면 다시 조회한다).
+        .catch((): ItineraryLeg => ({ ...leg, lazy: false, status: "not_found", steps: [], transit_error: "error" }))
+        .finally(() => {
+          if (inFlight.current.get(pair)?.request === request) inFlight.current.delete(pair);
+        });
+      pending = { key, request };
+      inFlight.current.set(pair, pending);
+    }
+    pending.request.then((loaded) =>
+      setOpenTransit((current) => {
+        const entry = current.get(pair);
+        // 그사이 접었거나 구간이 바뀌었으면(늦게 온 이전 요청의 응답) 버린다.
+        if (!entry || entry.key !== key || entry.sig !== sig || entry.leg) return current;
+        return new Map(current).set(pair, { key, sig, leg: { ...loaded, transit_key: key } });
+      }),
+    );
+  };
+  // 일정(출발 시각·장소)이나 구간 목록이 바뀌면 사라졌거나 조건·키가 바뀐 구간의 상세 경로를 버린다.
+  useEffect(() => {
+    setOpenTransit((current) => {
+      let changed = false;
+      const next = new Map(current);
+      next.forEach((entry, pair) => {
+        if (legs?.get(pair)?.transit_key !== entry.key || signatureOf(pair) !== entry.sig) {
+          next.delete(pair);
+          changed = true;
+        }
+      });
+      return changed ? next : current;
+    });
+  }, [legs, items]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sensors = useSensors(
     // 살짝 움직인 뒤부터 드래그로 본다(버튼 클릭과 구분).
@@ -271,7 +355,17 @@ export default function TripItinerary({ items, numbers, onReorder, onRemove, onE
               const legKey = previous ? `${previous.id}-${item.id}` : "";
               const leg = previous && item.kind !== "flight" ? legs?.get(legKey) : undefined;
               const legNode = leg ? (
-                <RouteLeg leg={leg} legKey={legKey} open={openLegs.has(legKey)} onToggle={toggleLeg} />
+                leg.lazy ? (
+                  <RouteLeg
+                    leg={leg}
+                    legKey={legKey}
+                    open={openTransit.has(legKey)}
+                    onToggle={() => toggleTransit(legKey, leg)}
+                    loaded={openTransit.get(legKey)?.leg}
+                  />
+                ) : (
+                  <RouteLeg leg={leg} legKey={legKey} open={openLegs.has(legKey)} onToggle={toggleLeg} />
+                )
               ) : legsLoading && previous && item.kind !== "flight" ? (
                 <RouteLegSkeleton />
               ) : null;

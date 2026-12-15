@@ -81,7 +81,11 @@ docker compose up -d --build
 | --- | --- |
 | `GOOGLE_PLACES_API_KEY` | 숙소 검색 |
 | `ANTHROPIC_API_KEY` | 여행 상세 'AI와 함께 만들기' (Claude) |
-| `NAVITIME_RAPIDAPI_KEY` | 'AI와 함께 만들기'의 일본 대중교통 이동 시간 (NAVITIME Route, RapidAPI 무료 요금제 월 500건). 비우면 대중교통 시간은 표시하지 않습니다. |
+| `NAVITIME_RAPIDAPI_KEY` | 여행 상세의 일본 대중교통 상세 경로 (NAVITIME Route, RapidAPI 무료 요금제 월 500건). 사용자가 구간을 펼칠 때 그 구간만 조회합니다. 비우면 Google 지도 대중교통 링크로 안내합니다. |
+| `NAVITIME_MOCK` | 1이면 모의 경로를 보여주고 외부로 호출하지 않습니다. 개발 Compose 기본 1, 운영 Compose 기본 0 |
+| `NAVITIME_MONTHLY_REQUESTS` · `NAVITIME_USER_DAILY_REQUESTS` · `NAVITIME_PER_MINUTE` | 실제 호출 상한(월 · 사용자별 하루 · 분당). 개발 20/20/50, 운영 450/20/50. 호출 수는 DB에서 셉니다 |
+| `NAVITIME_ENABLED` | NAVITIME 기능 켜기. 개발 Compose 기본 1, 운영 Compose 기본 0(아래 이용규약 확인 전) |
+| `NAVITIME_TRANSLATE_NAMES` | 역·노선 이름 한국어 변환. 기본 0(원문 표시) |
 | `GOOGLE_ROUTES_API_KEY` | 'AI와 함께 만들기'의 실제 이동 시간 계산 (Google Routes API, 유료·서버 전용). 비우면 직선거리 기준으로 동작하며, 지원 지역은 동아시아(일본·한국·대만·홍콩·마카오·몽골)입니다(`ROUTES_COUNTRIES`). |
 | `GOOGLE_MAPS_API_KEY` | 여행 상세 지도 (브라우저용 Maps JavaScript API 키, HTTP 리퍼러 제한 권장) |
 | `KAKAO_REST_API_KEY` · `KAKAO_CLIENT_SECRET` | 카카오 로그인 |
@@ -194,3 +198,30 @@ $P run --rm backend python manage.py migrate --noinput && $P up -d   # 마이그
   기업 문서, 사내 지식베이스, FAQ 등 실무에서 활용 가능한 서비스를 직접 구현하며 AI 서비스 아키텍처를 경험해 보고 싶습니다.
 
 </details>
+
+## NAVITIME(일본 대중교통 상세 경로) 운영 메모
+
+- **호출 시점**: 여행 상세에서 사용자가 일본 구간을 펼칠 때 그 구간만 조회합니다. AI 일정 생성·재구성, 상세 화면 진입·새로고침, 일정 추가·수정·삭제·순서 변경 때는 호출하지 않습니다.
+- **저장하지 않음(이용규약 제5조 제5항)**: 응답을 서버·브라우저·DB·로그에 캐시하거나 저장하지 않습니다. 펼친 동안만 화면에 두고, 접거나 화면을 떠나거나 출발지·도착지·출발 시각이 바뀌면 버립니다. 응답 API는 `Cache-Control: no-store`입니다. DB에는 호출 수(`NavitimeUsage`)와 동시 조회 잠금(`NavitimeLock`, 구간 키 해시·소유 토큰·만료 시각)만 남깁니다.
+- **원문 표시(이용규약 제5조 제7항)**: 역·노선·운영사·출구 이름은 원문 그대로 보여줍니다. 한국어 변환 기능(`trips/station_names.py`, `trips/line_names.py`)은 남겨 두었지만 `NAVITIME_TRANSLATE_NAMES=0`으로 NAVITIME 응답에는 쓰지 않습니다.
+- **출처 표기**: 상세 경로에 '경로 정보 제공: NAVITIME'과 실제 운행 정보와 다를 수 있다는 안내를 표시합니다. 이용규약은 권리 표시의 제거·변경만 금지하고(제5조 제3항) 표기 문구를 정하지 않아, **공식 출처 표기 형식은 NAVITIME에 별도 확인이 필요합니다.**
+- **운영 기본 꺼짐**: 공개 웹서비스에서 현재 요금제(RapidAPI Basic)를 쓸 수 있는지와 제4조 제1항(출발지·목적지 중 하나는 자체 보유 지점 DB에서 검색한 지점) 조건을 확인할 때까지 운영 Compose의 `NAVITIME_ENABLED` 기본값은 0입니다.
+- **호출 수 초기화 기준**: DB 월 카운터는 `TIME_ZONE`(Asia/Seoul)의 **달력 월**(`month:YYYY-MM`)로 1일 0시에 새로 셉니다. RapidAPI 무료 한도는 **구독 갱신일 기준**으로 초기화될 수 있으나 확인 전이라 기준은 바꾸지 않았습니다.
+  - 확인 방법: RapidAPI 대시보드(Billing/Subscriptions)의 갱신일 또는 응답 헤더 `X-RateLimit-Requests-Reset`(초기화까지 남은 초).
+  - 어긋날 때의 동작: 응답 헤더 `X-RateLimit-Requests-Remaining`이 예비분(`NAVITIME_RESERVE`, 20) 이하이면 DB 카운터와 관계없이 그 달 호출을 막습니다. 개발·운영이 같은 RapidAPI 키를 쓰면 한도를 함께 쓰므로(20 + 450 = 470 ≤ 500) 이 헤더 확인이 마지막 안전장치입니다.
+- **동시 조회 잠금**: 같은 구간을 여러 worker가 동시에 조회하지 않도록 DB 고유 키 임대 잠금을 씁니다(원시 SQL 금지 정책 때문에 PostgreSQL Advisory Lock 대신). 만료 30초, 자기 토큰의 잠금만 풀고, 1시간 넘게 남은 만료 행은 정리합니다.
+
+### 운영 전 체크리스트: 과거 Git 이력의 NAVITIME 응답 유래 데이터 (정리 보류)
+
+현재 브랜치의 파일에서는 NAVITIME 응답에서 가져온 값을 모두 지우거나 가상 값으로 바꿨습니다. 다만 이미 원격에 올라간 **과거 커밋에는 남아 있습니다.** 이력 정리(filter-repo·rebase·강제 푸시)는 NAVITIME 측 확인 후 결정하며, 아래에는 위치만 적고 실제 값은 다시 적지 않습니다.
+
+| 커밋 | 파일 | 남아 있는 종류 |
+| --- | --- | --- |
+| `dbf6ba1` (AI 일정 이동 시간 기반 순서) | `backend/trips/test_routes.py` (이후 `tests/test_routes.py`) | 경로 요약 1건(소요 시간·거리·환승 수·이동 수단) |
+| `3c49bc9` (여행 상세 이동 구간 표시) | `backend/trips/test_legs.py` (이후 `tests/test_legs.py`) | 경로 1건(역·출구·행선지 이름, node_id, 좌표, 시각, 소요 시간, 거리, 요금, 노선색, 역 번호) |
+| `3c49bc9` | `backend/trips/test_station_names.py` (이후 `tests/test_station_names.py`) | node_id 2건, 응답 좌표 |
+| `3c49bc9` | `backend/data/station_name_overrides.json` | node_id 1건과 그 역 이름 |
+| 이후 테스트 분리·수정 커밋(`22b2150` 등) | 위 테스트 파일 | 같은 데이터가 이어서 들어 있음 |
+
+- `backend/logs/untranslated_names.jsonl`(응답의 역·노선 이름·node_id·좌표 기록)은 Git에 올린 적이 없습니다(`.gitignore`). 개발 PC의 파일은 삭제했고, 운영 서버는 `UNTRANSLATED_LOG_ENABLED` 기본값이 0이지만 서버에서 파일이 있는지 따로 확인해야 합니다.
+- 결정할 것: NAVITIME 측 확인 결과에 따라 이력 재작성 여부, 재작성 시 협업자 재클론·포크·PR 캐시 처리.

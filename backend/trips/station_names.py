@@ -16,8 +16,6 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from . import untranslated
-
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 STATION_DATA = DATA_DIR / "station_names_ja_ko.json"
 OVERRIDES = DATA_DIR / "station_name_overrides.json"
@@ -121,6 +119,22 @@ def _load_overrides():
     return overrides
 
 
+def nearest_station(lat, lng, max_km=2.0):
+    """
+    역 이름 데이터(Wikidata 기반, NAVITIME 아님)에서 좌표에 가장 가까운 역 (일본어 이름, lat, lng). 없으면 None.
+    개발용 모의 경로(trips.transit.mock_payload)가 실제 출발지·도착지 근처 역을 쓰는 데만 쓴다.
+    """
+    best = None
+    for key, rows in _load_index().items():
+        for row_lat, row_lng, _ in rows:
+            if row_lat is None or row_lng is None:
+                continue
+            km = _km((lat, lng), (row_lat, row_lng))
+            if km <= max_km and (best is None or km < best[0]):
+                best = (km, key, row_lat, row_lng)
+    return best[1:] if best else None
+
+
 def _km(a, b):
     from .itinerary_planner import distance_km
 
@@ -148,7 +162,7 @@ def station_labels(name, lat=None, lng=None, node_id=None):
     if ko:
         return ko, ja_station_label(name, keep_note=False)
     original = ja_station_label(name)  # 한국어를 확보하지 못하면 원어 그대로(괄호 설명 포함)
-    untranslated.record_station(name, node_id, lat, lng)  # 사전 보완용으로 이름만 남긴다
+    # NAVITIME 응답에서 나온 이름·node_id·좌표는 기록하지 않는다(응답 데이터 저장 금지, 이용규약 제5조 제5항).
     return original, original
 
 

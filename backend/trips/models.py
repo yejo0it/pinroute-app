@@ -519,3 +519,37 @@ class PlacePhotoUsage(models.Model):
 
     def __str__(self) -> str:
         return f"{self.month}: {self.count}"
+
+
+class NavitimeUsage(models.Model):
+    """
+    NAVITIME(RapidAPI) 실제 호출 수. 월·사용자별 하루·분 단위 상한을 PostgreSQL에서 원자적으로 센다(trips.transit).
+    키 예: "month:2026-12", "user:7:2026-12-15", "minute:2026-12-15T10:31". 분 단위 행은 호출할 때 오래된 것을 지운다.
+    """
+
+    key = models.CharField("구분 키", max_length=64, unique=True)
+    count = models.PositiveIntegerField("호출 수", default=0)
+    updated_at = models.DateTimeField("갱신 시각", auto_now=True)
+
+    class Meta:
+        verbose_name = "NAVITIME 사용량"
+        verbose_name_plural = "NAVITIME 사용량"
+
+    def __str__(self) -> str:
+        return f"{self.key}: {self.count}"
+
+
+class NavitimeLock(models.Model):
+    """
+    같은 구간의 NAVITIME 조회를 여러 Gunicorn worker에 걸쳐 하나만 실행하기 위한 임대(lease) 잠금(trips.transit).
+    구간 키의 해시만 저장하고 NAVITIME 응답은 저장하지 않는다. 조회가 끝나면 지우고, worker가 죽어 남은 행은 만료 후 다시 잡을 수 있다.
+    owner: 잡은 요청의 무작위 토큰. 푸는 쪽은 자기 토큰의 행만 지운다(만료 뒤 넘겨받은 다른 worker의 잠금을 지우지 않도록).
+    """
+
+    key = models.CharField("구간 키 해시", max_length=32, unique=True)
+    owner = models.CharField("소유 토큰", max_length=32, default="")
+    expires_at = models.DateTimeField("만료 시각")
+
+    class Meta:
+        verbose_name = "NAVITIME 조회 잠금"
+        verbose_name_plural = "NAVITIME 조회 잠금"

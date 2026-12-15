@@ -128,7 +128,7 @@ REST_FRAMEWORK = {
     ],
     # 인증 API(accounts.views.AuthAPIView)·이메일 변경의 요청 제한(ScopedRateThrottle),
     # AI와 함께 만들기(모델 호출)의 사용자당 요청 제한: 1분 10회, 최근 24시간 100회
-    "DEFAULT_THROTTLE_RATES": {"auth": "30/min", "sms": "10/hour", "email": "10/hour", "ai_minute": "10/min", "ai_day": "100/day", "legs": "120/hour", "place_photo": "300/hour", "reservation_hour": "10/hour", "reservation_day": "30/day", "reservation_validate": "300/hour"},
+    "DEFAULT_THROTTLE_RATES": {"auth": "30/min", "sms": "10/hour", "email": "10/hour", "ai_minute": "10/min", "ai_day": "100/day", "legs": "120/hour", "transit_leg": "60/hour", "place_photo": "300/hour", "reservation_hour": "10/hour", "reservation_day": "30/day", "reservation_validate": "300/hour"},
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
         "rest_framework.renderers.BrowsableAPIRenderer",
@@ -156,13 +156,20 @@ ROUTES_MAX_FUTURE_DAYS = int(os.environ.get("ROUTES_MAX_FUTURE_DAYS", "14"))
 ROUTES_MAX_ELEMENTS_PER_PROPOSAL = int(os.environ.get("ROUTES_MAX_ELEMENTS_PER_PROPOSAL", "300"))
 ROUTES_USER_DAILY_ELEMENTS = int(os.environ.get("ROUTES_USER_DAILY_ELEMENTS", "600"))
 ROUTES_DAILY_ELEMENTS = int(os.environ.get("ROUTES_DAILY_ELEMENTS", "3000"))
-# 일본 대중교통 이동 시간(NAVITIME Route, RapidAPI, trips.transit). 키는 환경변수 NAVITIME_RAPIDAPI_KEY.
-# 무료 요금제는 월 500건 하드 리밋이라, 제안 한 번의 호출 수와 월 호출 수를 제한하고 남은 횟수가 적으면 호출을 멈춘다.
-NAVITIME_ENABLED = os.environ.get("NAVITIME_ENABLED", "1") == "1"
-NAVITIME_MAX_REQUESTS_PER_PROPOSAL = int(os.environ.get("NAVITIME_MAX_REQUESTS_PER_PROPOSAL", "30"))
-NAVITIME_MONTHLY_REQUESTS = int(os.environ.get("NAVITIME_MONTHLY_REQUESTS", "450"))
-NAVITIME_RESERVE = int(os.environ.get("NAVITIME_RESERVE", "20"))
-NAVITIME_TIMEOUT_SECONDS = int(os.environ.get("NAVITIME_TIMEOUT_SECONDS", "8"))
+# 일본 대중교통 경로(NAVITIME Route, RapidAPI, trips.transit). 키는 환경변수 NAVITIME_RAPIDAPI_KEY.
+# 무료 요금제는 월 500건 하드 리밋이라, 여행 상세에서 사용자가 펼친 구간만 한 건씩 호출하고(AI 일정·화면 진입 때는 호출하지 않음)
+# 실제 호출 수를 DB(NavitimeUsage)에서 월 · 사용자별 하루 · 분 단위로 센다. 응답 헤더의 남은 횟수가 예비분 이하면 그 달 호출을 멈춘다.
+# 개발 Compose는 NAVITIME_MOCK=1(모의 경로, 외부 호출 없음)과 월 실제 호출 20건, 운영 Compose는 실제 호출과 월 450건이 기본이다.
+NAVITIME_ENABLED = os.environ.get("NAVITIME_ENABLED", "1") == "1"
+NAVITIME_MOCK = os.environ.get("NAVITIME_MOCK", "0") == "1"
+NAVITIME_MONTHLY_REQUESTS = int(os.environ.get("NAVITIME_MONTHLY_REQUESTS", "450"))
+NAVITIME_USER_DAILY_REQUESTS = int(os.environ.get("NAVITIME_USER_DAILY_REQUESTS", "20"))
+# RapidAPI 분당 제한(50건)보다 넘지 않게 둔다.
+NAVITIME_PER_MINUTE = int(os.environ.get("NAVITIME_PER_MINUTE", "50"))
+NAVITIME_RESERVE = int(os.environ.get("NAVITIME_RESERVE", "20"))
+NAVITIME_TIMEOUT_SECONDS = int(os.environ.get("NAVITIME_TIMEOUT_SECONDS", "8"))
+# NAVITIME 응답의 역·노선 이름을 한국어로 바꿀지(기본 0: 원문 그대로). 이용규약 제5조 제7항(개변·번역 금지) 확인 전까지 끈다.
+NAVITIME_TRANSLATE_NAMES = os.environ.get("NAVITIME_TRANSLATE_NAMES", "0") == "1"
 # 한국어 역 이름 데이터(data/station_names_ja_ko.json, Wikidata) 사용 여부. 기본은 켬(0으로 끌 수 있다).
 STATION_NAMES_ENABLED = os.environ.get("STATION_NAMES_ENABLED", "1") == "1"
 # 한국어로 바꾸지 못한 역·노선 이름 수집(trips.untranslated). 사전을 보완할 때 `python manage.py untranslated_names`로 본다.

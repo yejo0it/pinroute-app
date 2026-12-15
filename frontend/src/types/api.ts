@@ -520,10 +520,13 @@ export interface AiRegistrationDraft {
 /** 두 장소 사이 이동 (Google 길찾기 결과). 정보를 찾지 못한 구간은 null이며, 시간을 추정해 채우지 않는다. */
 export interface AiRouteLeg {
   mode: "walk" | "transit";
-  minutes: number;
-  meters: number;
+  /** detail_pending이면 null(일본 대중교통: 시간은 여행 상세에서 펼쳐 확인) */
+  minutes: number | null;
+  meters: number | null;
   /** 대중교통 환승 횟수 (0이면 환승 없음) */
-  transfers?: number;
+  transfers?: number | null;
+  /** 일본 대중교통: AI 일정에서는 조회하지 않고 여행 상세에서 구간을 펼칠 때 확인한다 */
+  detail_pending?: boolean;
 }
 
 export interface AiPreviewDay {
@@ -537,6 +540,8 @@ export interface AiPreviewDay {
     status: "new" | "moved" | "same";
     /** 예상 도착 시각(HH:MM). 실제 이동 시간으로 계산한 날의 새·이동 장소만 */
     eta?: string;
+    /** 일본 대중교통 추정 이동 시간이 반영된 예상 도착(실제 노선 시간이 아님) */
+    eta_estimated?: boolean;
   }[];
   /** items[i] -> items[i + 1] 이동. 실제 이동 시간으로 순서를 정하지 않은 날은 모두 null */
   legs?: (AiRouteLeg | null)[];
@@ -626,6 +631,18 @@ export interface ItineraryLeg {
   /** 요금 표기 (예: "¥253"). 모르면 null */
   fare_label: string | null;
   steps: LegStep[];
+  /** 일본 대중교통: 아직 조회하지 않은 구간(펼치면 loadTransitLeg로 이 구간만 조회한다). 단계가 비어 있다. */
+  lazy?: boolean;
+  /** 일본 대중교통 상세 경로의 구분 키. 출발지·도착지·출발 시각이 바뀌면 달라진다. */
+  transit_key?: string;
+  /** 일본 구간의 Google 지도 대중교통 경로 링크(상세 경로를 조회하지 못할 때 안내) */
+  maps_url?: string;
+  /** 상세 경로를 조회하지 못한 이유: limit(이번 달 한도) · user_limit(오늘 한도) · busy · error · not_found · disabled */
+  transit_error?: string;
+  /** 개발용 모의 경로 */
+  mock?: boolean;
+  /** 경로 정보 출처(일본 대중교통 상세 경로: "navitime") */
+  provider?: "navitime";
 }
 
 /** 지출에 쓸 수 있는 통화 한 개와 지금 환율 */
