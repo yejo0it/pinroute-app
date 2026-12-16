@@ -18,7 +18,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# 기반 이미지에 든 pip·setuptools(setuptools 안의 wheel·jaraco.context 포함)는 알려진 취약점이 있는 판이라
+# 수정판 이상으로 먼저 올린다(실행 중에는 쓰지 않는 설치 도구이며, 하한만 두고 고정하지 않는다).
+RUN pip install --no-cache-dir --upgrade "pip>=26.2" "setuptools>=84.1" \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
