@@ -21,8 +21,9 @@ from rest_framework.exceptions import ParseError
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
+
+from accounts.throttling import ScopedRateThrottle, UserRateThrottle, consume
 
 from . import extract, files, merge, parsing, validate
 from . import trips as reservation_trips
@@ -40,15 +41,8 @@ THROTTLE_MESSAGES = {
 class _Throttle(UserRateThrottle):
     """
     분석 요청 제한(사용자별). 모든 제한을 통과했을 때만 한 번으로 센다
-    (한 제한에 걸려 거절된 요청이 다른 제한의 횟수를 쓰지 않게).
+    (한 제한에 걸려 거절된 요청이 다른 제한의 횟수를 쓰지 않게 — accounts.throttling.consume이 한꺼번에 확인·기록한다).
     """
-
-    def throttle_success(self):
-        return True
-
-    def record(self):
-        self.history.insert(0, self.now)
-        self.cache.set(self.key, self.history, self.duration)
 
 
 class HourThrottle(_Throttle):
@@ -64,7 +58,7 @@ def check_limits(request, view):
     모델을 부르기 직전에 확인한다(파일 검증에서 거절된 요청은 세지 않는다). 넘으면 429 응답, 아니면 None(이번 요청을 센다).
     """
     throttles = [HourThrottle(), DayThrottle()]
-    denied = [throttle for throttle in throttles if not throttle.allow_request(request, view)]
+    denied = consume(throttles, request, view)
     if denied:
         wait = max(int(throttle.wait() or 0) for throttle in denied)
         scope = "reservation_day" if any(t.scope == "reservation_day" for t in denied) else "reservation_hour"
@@ -73,8 +67,6 @@ def check_limits(request, view):
             status=status.HTTP_429_TOO_MANY_REQUESTS,
             headers={"Retry-After": str(max(wait, 1))},
         )
-    for throttle in throttles:
-        throttle.record()
     return None
 
 

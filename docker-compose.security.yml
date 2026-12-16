@@ -150,6 +150,8 @@ services:
       # 받을 Host(백엔드 ALLOWED_HOSTS와 같게)와, X-Forwarded-*를 믿을 앞단(같은 컨테이너의 tls.conf = 127.0.0.1)
       NGINX_SERVER_NAMES: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,web}
       NGINX_TRUSTED_PROXIES: 127.0.0.1/32
+      # 관리자 페이지 접근 IP(운영과 같이 비어 있으면 차단). 관리자 화면을 검사할 때만 검사 도구의 IP를 넣는다.
+      ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS:-}
     # 이미지에 든 운영 nginx 설정(default.conf)은 그대로 두고, 그 앞에 HTTPS(443)만 더한다(security/nginx/tls.conf).
     volumes:
       - media:/srv/media:ro

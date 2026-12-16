@@ -14,7 +14,7 @@ from django.core.cache import cache
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from accounts.models import Profile
+from accounts.models import Profile, RateLimitBucket
 
 from .. import ai_planner, chat_guard
 from ..itinerary_views import days_map
@@ -110,4 +110,8 @@ class AiDataScopeTests(APITestCase):
         self.assertIn("맛집 추천해줘", sent)
         self.assertEqual(sorted(response.data["redacted"]), ["비밀번호", "이메일", "카드번호"])
         # 대화를 저장하는 곳이 없다: 제안 요청 전후로 DB 데이터가 그대로다.
-        self.assertEqual(counts, {model.__name__: model.objects.count() for model in apps.get_models()})
+        # 요청 제한 기록(RateLimitBucket)은 사용자 id 해시와 요청 시각만 남기므로 비교에서 뺀다.
+        after = {model.__name__: model.objects.count() for model in apps.get_models()}
+        for counted in (counts, after):
+            counted.pop(RateLimitBucket.__name__)
+        self.assertEqual(counts, after)

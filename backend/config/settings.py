@@ -148,7 +148,7 @@ REST_FRAMEWORK = {
     ],
     # 인증 API(accounts.views.AuthAPIView)·이메일 변경의 요청 제한(ScopedRateThrottle),
     # AI와 함께 만들기(모델 호출)의 사용자당 요청 제한: 1분 10회, 최근 24시간 100회
-    "DEFAULT_THROTTLE_RATES": {"auth": "30/min", "sms": "10/hour", "email": "10/hour", "ai_minute": "10/min", "ai_day": "100/day", "legs": "120/hour", "transit_leg": "60/hour", "place_photo": "300/hour", "reservation_hour": "10/hour", "reservation_day": "30/day", "reservation_validate": "300/hour", "trip_pdf": "30/hour"},
+    "DEFAULT_THROTTLE_RATES": {"auth": "30/min", "sms": "10/hour", "email": "10/hour", "ai_minute": "10/min", "ai_day": "100/day", "legs": "120/hour", "transit_leg": "60/hour", "place_photo": "300/hour", "reservation_hour": "10/hour", "reservation_day": "30/day", "reservation_validate": "300/hour", "trip_pdf": "30/hour", "admin_login": "10/min"},
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
         "rest_framework.renderers.BrowsableAPIRenderer",

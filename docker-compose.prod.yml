@@ -162,6 +162,8 @@ services:
       # 받을 도메인(목록에 없는 Host는 끊는다)과 HTTPS를 끝내는 앞단의 IP·CIDR(frontend/nginx/40-pinroute-config.sh)
       NGINX_SERVER_NAMES: ${DJANGO_ALLOWED_HOSTS:?DJANGO_ALLOWED_HOSTS를 .env.prod에 설정해 주세요}
       NGINX_TRUSTED_PROXIES: ${NGINX_TRUSTED_PROXIES:-}
+      # 관리자 페이지(/admin/)에 들어올 수 있는 실제 접속 IP·CIDR. 비어 있으면 관리자 페이지를 모두 막는다.
+      ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS:-}
     ports:
       - "${WEB_PORT:-80}:80"
     volumes:

@@ -3,9 +3,12 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 
+from .admin_login import admin_login
 from .health import health
 
 urlpatterns = [
+    # 관리자 로그인 시도는 요청 제한을 거친 뒤 Django 기본 로그인으로 넘긴다(config.admin_login).
+    path("admin/login/", admin_login),
     path("admin/", admin.site.urls),
     # 컨테이너 헬스체크(로그인 불필요, config.health)
     path("api/v1/health/", health, name="health"),

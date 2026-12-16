@@ -7,7 +7,6 @@ from rest_framework.authtoken.models import Token
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import phone as phone_verification
@@ -17,6 +16,7 @@ from .nickname import nickname_of, random_nickname, usable_nickname
 from .avatar import AvatarError, make_avatar
 from .password_reset import make_reset_token, user_from_reset_token
 from .models import Profile, SocialAccount
+from .throttling import ScopedRateThrottle
 from .serializers import (
     AvatarSerializer,
     EmailChangeConfirmSerializer,
