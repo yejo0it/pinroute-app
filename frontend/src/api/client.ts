@@ -510,9 +510,21 @@ export const changePhone = (phone: string, phoneVerificationToken: string) =>
     .post<AuthUser>("/auth/me/phone/", { phone, phone_verification_token: phoneVerificationToken })
     .then((res) => res.data);
 
-/** 서버가 준 업로드 파일 경로(`/media/...`)를 API 서버 기준 전체 주소로 바꾼다. */
-export const mediaUrl = (path: string | null | undefined) =>
-  path ? new URL(path, api.defaults.baseURL).toString() : null;
+/**
+ * 서버가 준 업로드 파일 경로(`/media/...`)를 API 서버 기준 전체 주소로 바꾼다.
+ * API 주소는 절대 주소(개발: http://localhost:8003/api/v1)이거나 상대 주소(운영: /api/v1, 같은 주소에서 서빙)일 수 있어,
+ * 현재 페이지 주소를 기준으로 먼저 풀어 쓴다. 잘못된 값이나 API 서버가 아닌 다른 출처의 주소는 쓰지 않는다(null).
+ */
+export const mediaUrl = (path: string | null | undefined) => {
+  if (!path) return null;
+  try {
+    const base = new URL(api.defaults.baseURL ?? "/", window.location.origin);
+    const url = new URL(path, base);
+    return url.origin === base.origin ? url.toString() : null;
+  } catch {
+    return null;
+  }
+};
 
 /** 서버의 API 토큰 폐기 (useLogout에서 세션 삭제와 함께 쓴다) */
 export const logout = () => api.post<void>("/auth/logout/");
