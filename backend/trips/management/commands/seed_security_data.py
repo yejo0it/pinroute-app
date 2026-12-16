@@ -9,8 +9,8 @@
 - 만드는 것
   - 회원 A(여행 주인)·B(다른 회원, IDOR 확인용)·C(A 여행의 일행)·관리자(staff+superuser)와 로그인 토큰
   - A·B의 가상 여행(숙소·일정·경비·예산·체크리스트·요약 메모), A 여행의 초대 링크
-  - 업로드 검사용 가상 파일(/app/security_fixtures): 항공권·숙소 PDF, 사진, 확장자 위장 파일, 크기 초과 파일
-- 계정·토큰·ID는 화면에 출력하고 /app/security_fixtures/accounts.json에도 남긴다(가상 값만 들어 있다).
+  - 업로드 검사용 가상 파일(/app/private_media/security_fixtures): 항공권·숙소 PDF, 사진, 확장자 위장 파일, 크기 초과 파일
+- 계정·토큰·ID는 화면에 출력하고 /app/private_media/security_fixtures/accounts.json에도 남긴다(가상 값만 들어 있다).
 - --reset: 가상 계정과 그 데이터만 지우고 다시 만든다.
 """
 
@@ -46,8 +46,8 @@ User = get_user_model()
 
 SANDBOX_ENV = "PINROUTE_SECURITY_SANDBOX"
 SEED_DOMAIN = "security.example.test"
-# 업로드 검사용 파일·계정 정보를 남기는 곳(compose의 fixtures 볼륨)
-FIXTURE_DIR = Path(os.environ.get("SECURITY_FIXTURE_DIR", "/app/security_fixtures"))
+# 업로드 검사용 파일·계정 정보를 남기는 곳. 웹(nginx)이 서빙하지 않고 백엔드(app 사용자)가 쓸 수 있는 private_media 볼륨 안이다.
+FIXTURE_DIR = Path(os.environ.get("SECURITY_FIXTURE_DIR", "/app/private_media/security_fixtures"))
 
 # (역할, 이메일 앞부분, 닉네임, 가짜 휴대폰 번호, 관리자 여부)
 ACCOUNTS = (
