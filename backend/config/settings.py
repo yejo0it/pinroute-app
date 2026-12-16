@@ -21,6 +21,23 @@ if not SECRET_KEY:
     SECRET_KEY = get_random_secret_key()
 
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,backend").split(",")
+
+# HTTPS(운영). 개발은 모두 꺼져 있고, 운영 Compose(docker-compose.prod.yml)가 켠다.
+# - HTTPS는 nginx 앞단(로드밸런서 등)에서 끝난다. nginx(frontend/nginx.conf)는 NGINX_TRUSTED_PROXIES에 적은 앞단에서 온
+#   X-Forwarded-Proto만 넘기고, 그 밖의 요청은 실제 접속 방식(http)으로 덮어쓴다. 그래서 브라우저가 보낸 헤더로는
+#   https인 척할 수 없다. 백엔드 포트가 밖으로 열린 환경(개발)에서는 켜지 않는다.
+# - 헬스체크(/api/v1/health/)는 컨테이너 안에서 http로 부르므로 HTTPS로 보내지 않는다.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https") if os.environ.get("DJANGO_SECURE_PROXY_SSL_HEADER") == "1" else None
+SECURE_SSL_REDIRECT = os.environ.get("DJANGO_SECURE_SSL_REDIRECT") == "1"
+SECURE_REDIRECT_EXEMPT = [r"^api/v1/health/$"]
+SESSION_COOKIE_SECURE = os.environ.get("DJANGO_SESSION_COOKIE_SECURE") == "1"
+CSRF_COOKIE_SECURE = os.environ.get("DJANGO_CSRF_COOKIE_SECURE") == "1"
+# HTTPS 주소가 기본 포트(443)가 아닐 때(SECURITY 환경 등) 관리자 로그인의 Origin 검사에 쓸 주소(https://도메인:포트, 쉼표 구분).
+CSRF_TRUSTED_ORIGINS = [origin for origin in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if origin]
+# HSTS: 처음에는 짧게(운영 Compose 기본 1시간) 두고 HTTPS가 안정되면 늘린다. 하위 도메인·preload는 도메인 정책을 정한 뒤 켠다.
+SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_SECURE_HSTS_SECONDS", "0"))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = os.environ.get("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS") == "1"
+SECURE_HSTS_PRELOAD = os.environ.get("DJANGO_SECURE_HSTS_PRELOAD") == "1"
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -120,6 +137,9 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
+    # 요청 제한(throttle)의 접속자 구분. 비워 두면 DRF가 X-Forwarded-For 전체를 접속자 값으로 써서, 헤더를 바꿔 보내면
+    # 제한을 피할 수 있다. 운영은 1(nginx가 X-Forwarded-For를 실제 접속 IP 하나로 덮어쓴다), 개발(프록시 없음)은 0.
+    "NUM_PROXIES": int(os.environ.get("DJANGO_NUM_PROXIES", "0")),
     # 프론트는 로그인·가입 응답의 토큰을 `Authorization: Token <key>`로 보낸다.
     # 토큰은 비활동 7일·로그인 후 30일에 만료된다(accounts.authentication, 아래 AUTH_* 설정).
     "DEFAULT_AUTHENTICATION_CLASSES": [

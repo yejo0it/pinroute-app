@@ -158,6 +158,10 @@ $P run --rm backend python manage.py migrate --noinput && $P up -d   # 마이그
 - 적용 전 확인: `$P run --rm backend python manage.py showmigrations` / 미적용 확인: `$P run --rm backend python manage.py migrate --check`
 - 로그: `$P logs -f --tail 100 backend web`
 - 개발 환경과 프로젝트 이름(`pinroute-prod`)·컨테이너·볼륨이 분리되어 있습니다. `$P down -v`는 운영 데이터까지 삭제하니 쓰지 마세요.
+- **HTTPS·프록시**: HTTPS는 nginx 앞단(로드밸런서 등)에서 끝냅니다. 앞단의 IP·CIDR을 `NGINX_TRUSTED_PROXIES`에 넣어야 그 앞단이 보낸 `X-Forwarded-Proto`·`X-Forwarded-For`를 믿습니다. 그 밖의 요청이 보낸 헤더는 nginx가 실제 접속 정보로 덮어써서 위조할 수 없습니다. 운영 Compose는 HTTPS 리디렉트, Secure 쿠키, HSTS(기본 1시간)를 켭니다(`.env.example`의 `DJANGO_SECURE_*`).
+- **Host 검사**: nginx는 `DJANGO_ALLOWED_HOSTS`에 있는 도메인만 받고 나머지 Host(IP 직접 접속 포함)는 응답 없이 끊습니다.
+- **실행 사용자**: 백엔드는 일반 사용자(`app`, uid 10001)로 실행됩니다. 이 변경 전에 만든 운영 볼륨이 있다면 한 번 소유자를 맞춥니다.
+  `$P run --rm -u 0 --no-deps --entrypoint chown backend -R app:app /app/media /app/private_media /app/staticfiles /home/app/.cache/huggingface`
 
 ## Notes
 
