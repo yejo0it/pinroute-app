@@ -7,6 +7,8 @@
 #   X-Forwarded-Proto·X-Forwarded-For만 믿는다.
 # - ADMIN_ALLOWED_CIDRS (쉼표 구분, 기본 없음): Django 관리자(/admin/)에 들어올 수 있는 실제 접속 IP·CIDR.
 #   비어 있으면 관리자 페이지를 모두 막는다(403).
+# - NGINX_HSTS_SECONDS(기본 0 = 붙이지 않음)·NGINX_HSTS_INCLUDE_SUBDOMAINS·NGINX_HSTS_PRELOAD(1이면 켬): HTTPS 응답의
+#   Strict-Transport-Security. 운영 Compose는 Django의 DJANGO_SECURE_HSTS_* 값을 그대로 넘긴다.
 # 형식에 맞지 않는 값이 있으면 nginx를 시작하지 않는다(잘못된 설정으로 모든 헤더를 믿거나 모든 Host를 받지 않도록).
 set -eu
 # 값에 *가 있어도 파일 이름으로 펼치지 않는다(그대로 검사해 거부한다).
@@ -58,4 +60,15 @@ for cidr in $(echo "${ADMIN_ALLOWED_CIDRS:-}" | tr ',' ' '); do
 done
 echo "deny all;" >> "$OUT/admin_access.conf"
 
-echo "[pinroute] server_name:$names / trusted proxies: ${NGINX_TRUSTED_PROXIES:-(없음)} / admin: ${ADMIN_ALLOWED_CIDRS:-(차단)}"
+# HSTS 값. nginx.conf의 map이 신뢰할 수 있는 HTTPS 요청($forwarded_proto = https)에만 이 값을 쓴다.
+hsts_seconds="${NGINX_HSTS_SECONDS:-0}"
+echo "$hsts_seconds" | grep -Eq '^[0-9]{1,9}$' || fail "NGINX_HSTS_SECONDS는 0 이상의 정수여야 합니다: $hsts_seconds"
+: > "$OUT/hsts.map"
+if [ "$hsts_seconds" -gt 0 ]; then
+    hsts="max-age=$hsts_seconds"
+    [ "${NGINX_HSTS_INCLUDE_SUBDOMAINS:-0}" = "1" ] && hsts="$hsts; includeSubDomains"
+    [ "${NGINX_HSTS_PRELOAD:-0}" = "1" ] && hsts="$hsts; preload"
+    echo "https \"$hsts\";" > "$OUT/hsts.map"
+fi
+
+echo "[pinroute] server_name:$names / trusted proxies: ${NGINX_TRUSTED_PROXIES:-(없음)} / admin: ${ADMIN_ALLOWED_CIDRS:-(차단)} / hsts: ${hsts:-(없음)}"
