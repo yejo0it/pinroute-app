@@ -64,6 +64,15 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY를 .env.security에 새로 만들어 설정해 주세요}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,web}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://localhost:8443}
+      # HTTPS·요청 제한 설정은 운영 Compose와 같게 둔다(security/nginx/tls.conf가 HTTPS 앞단 역할).
+      DJANGO_SECURE_PROXY_SSL_HEADER: "1"
+      DJANGO_SECURE_SSL_REDIRECT: "1"
+      DJANGO_SESSION_COOKIE_SECURE: "1"
+      DJANGO_CSRF_COOKIE_SECURE: "1"
+      DJANGO_SECURE_HSTS_SECONDS: "3600"
+      DJANGO_NUM_PROXIES: "1"
+      # HTTPS 포트가 443이 아니므로 관리자 로그인 Origin 검사에 주소를 알려 준다.
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://localhost:8443}
       FRONTEND_URL: ${FRONTEND_URL:-https://localhost:8443}
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB를 .env.security에 설정해 주세요}
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER를 .env.security에 설정해 주세요}
@@ -104,8 +113,8 @@ services:
       - media:/app/media
       - private-media:/app/private_media
       - static:/app/staticfiles
-      - hf-cache:/root/.cache/huggingface
-      - fixtures:/app/security_fixtures
+      # 백엔드는 일반 사용자(app, 홈 /home/app)로 실행된다. 가상 데이터 파일은 웹에서 서빙하지 않는 private_media 볼륨에 둔다.
+      - hf-cache:/home/app/.cache/huggingface
     networks: [sec-app]
     depends_on:
       db:
@@ -137,6 +146,10 @@ services:
         VITE_KAKAO_JS_KEY: ""
         VITE_GOOGLE_MAPS_API_KEY: ""
     container_name: pinroute-security-web
+    environment:
+      # 받을 Host(백엔드 ALLOWED_HOSTS와 같게)와, X-Forwarded-*를 믿을 앞단(같은 컨테이너의 tls.conf = 127.0.0.1)
+      NGINX_SERVER_NAMES: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,web}
+      NGINX_TRUSTED_PROXIES: 127.0.0.1/32
     # 이미지에 든 운영 nginx 설정(default.conf)은 그대로 두고, 그 앞에 HTTPS(443)만 더한다(security/nginx/tls.conf).
     volumes:
       - media:/srv/media:ro
@@ -202,4 +215,3 @@ volumes:
   static:
   hf-cache:
   certs:
-  fixtures:

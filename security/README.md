@@ -31,6 +31,7 @@
 | `sec-ops` | mailpit | 메일 화면을 VM의 `127.0.0.1:8025`에만 엽니다. 스캐너는 붙이지 않습니다 |
 | `sec-setup` | certgen | 인증서를 만들 때만 씁니다(openssl 설치) |
 
+- 백엔드는 운영과 같이 일반 사용자(app)로 실행되고, HTTPS·요청 제한 설정(`DJANGO_SECURE_*`, `DJANGO_NUM_PROXIES`)도 운영과 같습니다. web은 같은 컨테이너의 `tls.conf`(127.0.0.1)만 신뢰하는 앞단으로 둡니다(`NGINX_TRUSTED_PROXIES`).
 - 포트는 VM 안의 `127.0.0.1`에만 열립니다: `https://localhost:8443`(앱), `http://localhost:8080`(운영 nginx 그대로), `http://localhost:8025`(Mailpit).
 - 외부 API 키(Google·NAVITIME·Anthropic·카카오·네이버)는 `.env.security`에 무엇을 넣든 Compose에서 빈 값으로 고정됩니다. NAVITIME·Google Routes·예약 확인서 분석도 꺼져 있습니다.
 - 메일은 내부 Mailpit에만 쌓입니다.
@@ -56,7 +57,7 @@ sec exec backend python manage.py migrate --noinput
 sec exec backend python manage.py seed_security_data
 ```
 
-`seed_security_data`가 출력하는 값은 모두 가상 값입니다. `/app/security_fixtures/accounts.json`(fixtures 볼륨)에도 남습니다.
+`seed_security_data`가 출력하는 값은 모두 가상 값입니다. `/app/private_media/security_fixtures/accounts.json`(private-media 볼륨, 웹에서 서빙하지 않음)에도 남습니다.
 
 | 출력 | 용도 |
 | --- | --- |

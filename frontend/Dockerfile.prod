@@ -25,9 +25,15 @@ ENV VITE_API_URL=$VITE_API_URL \
 # 타입 검사가 실패하면 이미지를 만들지 않는다(package.json의 build 스크립트).
 RUN npm run build
 
-FROM nginx:1.27-alpine
+# nginx 안정(stable) 계열. 1.27 계열은 더 이상 갱신되지 않는다. 같은 1.30 계열의 패치판은 다시 빌드할 때 받는다.
+FROM nginx:1.30-alpine
+
+# 기반 이미지가 나온 뒤 배포된 Alpine 보안 수정판을 반영한다(새 패키지는 설치하지 않음).
+RUN apk upgrade --no-cache
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# 시작할 때 도메인·신뢰하는 앞단 목록을 환경 변수로 만든다(NGINX_SERVER_NAMES·NGINX_TRUSTED_PROXIES).
+COPY --chmod=755 nginx/40-pinroute-config.sh /docker-entrypoint.d/40-pinroute-config.sh
 COPY --from=build /app/dist /usr/share/nginx/html
 
 EXPOSE 80

@@ -51,6 +51,19 @@ services:
       STATIC_ROOT: /app/staticfiles
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-180}
+      # HTTPS(앞단에서 끝냄). nginx가 신뢰하는 앞단(NGINX_TRUSTED_PROXIES)의 X-Forwarded-Proto만 넘기므로 켜도 위조되지 않는다.
+      # 백엔드 포트는 밖으로 열지 않는다(nginx를 거친 요청만 받는다). README "운영 환경 실행"의 HTTPS 설정 참고.
+      DJANGO_SECURE_PROXY_SSL_HEADER: "1"
+      DJANGO_SECURE_SSL_REDIRECT: ${DJANGO_SECURE_SSL_REDIRECT:-1}
+      DJANGO_SESSION_COOKIE_SECURE: "1"
+      DJANGO_CSRF_COOKIE_SECURE: "1"
+      # HTTPS가 기본 포트(443)가 아닐 때만 https://도메인:포트를 넣는다.
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+      DJANGO_SECURE_HSTS_SECONDS: ${DJANGO_SECURE_HSTS_SECONDS:-3600}
+      DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: ${DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS:-0}
+      DJANGO_SECURE_HSTS_PRELOAD: ${DJANGO_SECURE_HSTS_PRELOAD:-0}
+      # 요청 제한의 접속자 = nginx가 넘긴 X-Forwarded-For(실제 접속 IP 하나)
+      DJANGO_NUM_PROXIES: "1"
       # 필수 값
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY를 .env.prod에 설정해 주세요}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?DJANGO_ALLOWED_HOSTS를 .env.prod에 설정해 주세요}
@@ -110,7 +123,8 @@ services:
       - media:/app/media
       - private-media:/app/private_media
       - static:/app/staticfiles
-      - hf-cache:/root/.cache/huggingface
+      # 백엔드는 일반 사용자(app, 홈 /home/app)로 실행된다.
+      - hf-cache:/home/app/.cache/huggingface
     depends_on:
       db:
         condition: service_healthy
@@ -120,8 +134,11 @@ services:
         - python
         - -c
         - |
-          import urllib.request
-          urllib.request.urlopen("http://127.0.0.1:8000/api/v1/health/", timeout=3)
+          import os, urllib.request
+          # Host는 허용 도메인의 첫 값으로 보낸다(127.0.0.1을 ALLOWED_HOSTS·nginx 도메인 목록에 넣지 않아도 되게).
+          host = os.environ["DJANGO_ALLOWED_HOSTS"].split(",")[0].strip().lstrip(".")
+          request = urllib.request.Request("http://127.0.0.1:8000/api/v1/health/", headers={"Host": host})
+          urllib.request.urlopen(request, timeout=3)
       interval: 15s
       timeout: 5s
       retries: 3
@@ -141,6 +158,10 @@ services:
         VITE_KAKAO_JS_KEY: ${KAKAO_JS_KEY:-}
         VITE_GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
     container_name: pinroute-prod-web
+    environment:
+      # 받을 도메인(목록에 없는 Host는 끊는다)과 HTTPS를 끝내는 앞단의 IP·CIDR(frontend/nginx/40-pinroute-config.sh)
+      NGINX_SERVER_NAMES: ${DJANGO_ALLOWED_HOSTS:?DJANGO_ALLOWED_HOSTS를 .env.prod에 설정해 주세요}
+      NGINX_TRUSTED_PROXIES: ${NGINX_TRUSTED_PROXIES:-}
     ports:
       - "${WEB_PORT:-80}:80"
     volumes:

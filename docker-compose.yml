@@ -31,6 +31,9 @@ services:
   backend:
     build: ./backend
     container_name: pinroute-backend
+    # 이미지는 일반 사용자(app)로 실행되지만, 개발은 코드 바인드 마운트(makemigrations가 파일을 만든다)와
+    # 기존 볼륨(root 소유) 때문에 root로 실행한다. 운영·SECURITY Compose는 이미지 기본값(app)을 쓴다.
+    user: root
     environment:
       # 비어 있으면 개발(DEBUG=1)에서는 자동 생성, 운영에서는 시작하지 않는다(config/settings.py).
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
