@@ -1,0 +1,205 @@
+# 보안 테스트용 SECURITY 환경(격리 샌드박스). 운영 Compose(docker-compose.prod.yml)와 같은 이미지·설정으로 띄우되,
+# 외부 API 키 없이 외부로 나가는 길을 막고 가상 데이터만 넣는다. 자세한 순서는 security/README.md.
+#
+#   docker compose --env-file .env.security -f docker-compose.security.yml <명령>
+#
+# - 반드시 보안 테스트 전용 VM 안에서 실행한다(개발 PC의 Docker Desktop에서 실행하지 않는다).
+# - 프로젝트·컨테이너·볼륨·네트워크 이름이 개발(pin-route)·운영(pinroute-prod)과 모두 달라 서로 섞이지 않는다.
+# - 네트워크
+#   - sec-app (internal): db · backend · mailpit · web. 밖으로 나가는 길이 없다(외부 API·메일·모델 다운로드 모두 실패).
+#   - sec-scan: web만 붙는다. 스캐너(ZAP·ARTEX)는 이 네트워크나 VM의 127.0.0.1 포트로만 앱에 닿는다.
+#   - sec-ops: Mailpit 화면을 VM의 127.0.0.1에만 여는 관리용. 스캐너는 붙이지 않는다.
+#   - sec-setup: 처음 준비(인증서 만들기)에만 쓰는, 밖으로 나갈 수 있는 네트워크(profile: setup).
+name: pinroute-security
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    build: ./db
+    container_name: pinroute-security-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB를 .env.security에 설정해 주세요}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER를 .env.security에 설정해 주세요}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 .env.security에 설정해 주세요}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [sec-app]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  backend:
+    build: ./backend
+    container_name: pinroute-security-backend
+    # 운영과 같은 gunicorn 실행. 마이그레이션·가상 데이터는 security/README.md 순서대로 따로 실행한다.
+    command:
+      - sh
+      - -c
+      - >-
+        python manage.py collectstatic --noinput &&
+        exec gunicorn config.wsgi:application --bind 0.0.0.0:8000
+        --workers $${GUNICORN_WORKERS} --timeout $${GUNICORN_TIMEOUT}
+    environment:
+      # 운영 고정 값(운영과 같게 둔다. 점검 결과가 운영과 같아야 한다)
+      DJANGO_DEBUG: "0"
+      AUTO_MIGRATE: "0"
+      STATIC_ROOT: /app/staticfiles
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-180}
+      DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
+      AUTH_INACTIVITY_DAYS: ${AUTH_INACTIVITY_DAYS:-7}
+      AUTH_ABSOLUTE_DAYS: ${AUTH_ABSOLUTE_DAYS:-30}
+      DOMESTIC_TRAVEL_ENABLED: ${DOMESTIC_TRAVEL_ENABLED:-0}
+      # SECURITY 전용 값(개발·운영 값을 복사하지 않고 새로 만든다)
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY를 .env.security에 새로 만들어 설정해 주세요}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,web}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://localhost:8443}
+      FRONTEND_URL: ${FRONTEND_URL:-https://localhost:8443}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB를 .env.security에 설정해 주세요}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER를 .env.security에 설정해 주세요}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 .env.security에 설정해 주세요}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      # 외부 API 키는 .env.security와 상관없이 항상 비운다(실제 키가 들어갈 수 없게 여기서 고정).
+      GOOGLE_PLACES_API_KEY: ""
+      GOOGLE_ROUTES_API_KEY: ""
+      NAVITIME_RAPIDAPI_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      KAKAO_REST_API_KEY: ""
+      KAKAO_CLIENT_SECRET: ""
+      NAVER_CLIENT_ID: ""
+      NAVER_CLIENT_SECRET: ""
+      # 외부 호출 기능은 모두 끈다.
+      NAVITIME_ENABLED: "0"
+      NAVITIME_MOCK: "0"
+      NAVITIME_TRANSLATE_NAMES: "0"
+      ROUTES_ENABLED: "0"
+      RESERVATION_ANALYSIS_ENABLED: "0"
+      AI_USAGE_LOG_ENABLED: "0"
+      UNTRANSLATED_LOG_ENABLED: "0"
+      PLACE_PHOTO_MONTHLY_LIMIT: "0"
+      # 여행 정보 검색 모델은 내려받지 않는다(캐시에 없으면 그 기능만 실패한다).
+      HF_HUB_OFFLINE: "1"
+      # 메일은 내부 Mailpit에만 쌓인다(밖으로 나가지 않는다).
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: "1025"
+      EMAIL_HOST_USER: ""
+      EMAIL_HOST_PASSWORD: ""
+      EMAIL_USE_TLS: "0"
+      DEFAULT_FROM_EMAIL: '"트립, 트립! SECURITY" <no-reply@security.example.test>'
+      # 가상 데이터 관리 명령(seed_security_data)은 이 값이 있을 때만 실행된다.
+      PINROUTE_SECURITY_SANDBOX: "1"
+      SECURITY_SEED_PASSWORD: ${SECURITY_SEED_PASSWORD:-}
+    volumes:
+      - media:/app/media
+      - private-media:/app/private_media
+      - static:/app/staticfiles
+      - hf-cache:/root/.cache/huggingface
+      - fixtures:/app/security_fixtures
+    networks: [sec-app]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.request
+          urllib.request.urlopen("http://127.0.0.1:8000/api/v1/health/", timeout=3)
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    logging: *default-logging
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      # 브라우저용 공개 키도 넣지 않는다(지도·소셜 로그인은 꺼진 상태로 빌드).
+      args:
+        VITE_API_URL: /api/v1
+        VITE_KAKAO_REST_API_KEY: ""
+        VITE_NAVER_CLIENT_ID: ""
+        VITE_KAKAO_JS_KEY: ""
+        VITE_GOOGLE_MAPS_API_KEY: ""
+    container_name: pinroute-security-web
+    # 이미지에 든 운영 nginx 설정(default.conf)은 그대로 두고, 그 앞에 HTTPS(443)만 더한다(security/nginx/tls.conf).
+    volumes:
+      - media:/srv/media:ro
+      - static:/srv/static:ro
+      - ./security/nginx/tls.conf:/etc/nginx/conf.d/tls.conf:ro
+      - certs:/etc/nginx/certs:ro
+    # VM 안의 127.0.0.1에만 연다(VM 밖·다른 PC에서 닿지 않는다).
+    ports:
+      - "127.0.0.1:${SEC_HTTP_PORT:-8080}:80"
+      - "127.0.0.1:${SEC_HTTPS_PORT:-8443}:443"
+    networks: [sec-app, sec-scan]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  # 메일 확인용(회원가입·이메일 변경·비밀번호 재설정 메일). 바깥으로 메일을 보내지 않는다.
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: pinroute-security-mailpit
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "127.0.0.1:${SEC_MAILPIT_PORT:-8025}:8025"
+    networks: [sec-app, sec-ops]
+    restart: unless-stopped
+    logging: *default-logging
+
+  # 처음 한 번: 자체 서명 인증서를 certs 볼륨에 만든다(이미 있으면 건너뛴다).
+  #   docker compose --env-file .env.security -f docker-compose.security.yml --profile setup run --rm certgen
+  certgen:
+    image: alpine:3.20
+    profiles: [setup]
+    networks: [sec-setup]
+    volumes:
+      - certs:/certs
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -s /certs/server.crt ]; then echo "[certgen] 이미 있음: /certs/server.crt"; exit 0; fi &&
+        apk add --no-cache openssl >/dev/null &&
+        openssl req -x509 -newkey rsa:2048 -nodes -days 30
+        -subj "/CN=localhost/O=pinroute-security"
+        -addext "subjectAltName=DNS:localhost,DNS:web,IP:127.0.0.1"
+        -keyout /certs/server.key -out /certs/server.crt &&
+        chmod 644 /certs/server.crt && chmod 600 /certs/server.key &&
+        echo "[certgen] 만들었음 (30일 유효)"
+
+networks:
+  sec-app:
+    internal: true
+  sec-scan:
+  sec-ops:
+  sec-setup:
+
+volumes:
+  pgdata:
+  media:
+  private-media:
+  static:
+  hf-cache:
+  certs:
+  fixtures:

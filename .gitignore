@@ -6,6 +6,9 @@ venv/
 .env
 .env.*
 !.env.example
+!.env.security.example
+# 보안 테스트 샌드박스 결과물(리포트 등)은 VM 밖으로 반출한 것만 따로 보관한다.
+security/reports/
 db.sqlite3
 node_modules/
 dist/
