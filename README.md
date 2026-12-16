@@ -75,6 +75,9 @@ docker compose up -d --build
 | 관리자 | http://localhost:8003/admin/ |
 | DB | `localhost:5433` (PostgreSQL) |
 
+- 개발 포트는 이 PC(`127.0.0.1`)에만 열립니다. 같은 네트워크의 다른 기기에서는 접속할 수 없습니다.
+- 브라우저는 **http://localhost:8002** 로 접속합니다. `http://127.0.0.1:8002`는 다른 출처(origin)로 취급되어 Google Maps 키의 HTTP 리퍼러 제한과 카카오·네이버 로그인 redirect URI(`localhost`로 등록)에 맞지 않고, 로그인 상태(localStorage)도 공유되지 않습니다.
+
 **`.env` 주요 키** (비워 두어도 실행되며, 해당 기능만 비활성화됩니다)
 
 | 키 | 용도 |
@@ -160,6 +163,8 @@ $P run --rm backend python manage.py migrate --noinput && $P up -d   # 마이그
 - 개발 환경과 프로젝트 이름(`pinroute-prod`)·컨테이너·볼륨이 분리되어 있습니다. `$P down -v`는 운영 데이터까지 삭제하니 쓰지 마세요.
 - **HTTPS·프록시**: HTTPS는 nginx 앞단(로드밸런서 등)에서 끝냅니다. 앞단의 IP·CIDR을 `NGINX_TRUSTED_PROXIES`에 넣어야 그 앞단이 보낸 `X-Forwarded-Proto`·`X-Forwarded-For`를 믿습니다. 그 밖의 요청이 보낸 헤더는 nginx가 실제 접속 정보로 덮어써서 위조할 수 없습니다. 운영 Compose는 HTTPS 리디렉트, Secure 쿠키, HSTS(기본 1시간)를 켭니다(`.env.example`의 `DJANGO_SECURE_*`).
 - **Host 검사**: nginx는 `DJANGO_ALLOWED_HOSTS`에 있는 도메인만 받고 나머지 Host(IP 직접 접속 포함)는 응답 없이 끊습니다.
+- **관리자 페이지**: `ADMIN_ALLOWED_CIDRS`에 넣은 IP·CIDR에서만 `/admin/`에 들어올 수 있고, 비어 있으면 모두 막습니다(403). 관리자 로그인 시도는 IP당 1분 10회로 제한됩니다.
+- **요청 제한**: 로그인·인증·AI 등 요청 제한 횟수는 PostgreSQL(`accounts.RateLimitBucket`)에 기록되어 여러 gunicorn 워커가 함께 셉니다. 배포 때 `migrate`를 먼저 실행해야 합니다(테이블이 없으면 요청 제한이 걸린 API가 오류로 응답합니다). 사용자·IP는 `DJANGO_SECRET_KEY`에서 파생한 키로 HMAC 처리해 저장하므로, 비밀키를 바꾸면 기존 기록이 쓰이지 않아 요청 제한 횟수가 한 번 초기화됩니다(지난 기록은 만료 후 정리).
 - **실행 사용자**: 백엔드는 일반 사용자(`app`, uid 10001)로 실행됩니다. 이 변경 전에 만든 운영 볼륨이 있다면 한 번 소유자를 맞춥니다.
   `$P run --rm -u 0 --no-deps --entrypoint chown backend -R app:app /app/media /app/private_media /app/staticfiles /home/app/.cache/huggingface`
 

@@ -16,7 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pinroute}
     ports:
       # 로컬 DB 툴에서 localhost:5433으로 직접 접속 (5432는 호스트 Postgres와 충돌 회피)
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -102,7 +102,7 @@ services:
       AUTH_INACTIVITY_DAYS: ${AUTH_INACTIVITY_DAYS:-7}
       AUTH_ABSOLUTE_DAYS: ${AUTH_ABSOLUTE_DAYS:-30}
     ports:
-      - "8003:8000"
+      - "127.0.0.1:8003:8000"
     volumes:
       # 코드 수정 시 runserver 자동 리로드
       - ./backend:/app
@@ -147,7 +147,7 @@ services:
       # 여행 상세 지도(Maps JavaScript API). 브라우저에 노출되므로 서버용 Places 키와 분리한다.
       VITE_GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
     ports:
-      - "8002:8002"
+      - "127.0.0.1:8002:8002"
     volumes:
       - ./frontend:/app
       # 호스트의 node_modules가 컨테이너 것을 덮어쓰지 않도록 익명 볼륨으로 보호

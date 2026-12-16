@@ -31,7 +31,7 @@
 | `sec-ops` | mailpit | 메일 화면을 VM의 `127.0.0.1:8025`에만 엽니다. 스캐너는 붙이지 않습니다 |
 | `sec-setup` | certgen | 인증서를 만들 때만 씁니다(openssl 설치) |
 
-- 백엔드는 운영과 같이 일반 사용자(app)로 실행되고, HTTPS·요청 제한 설정(`DJANGO_SECURE_*`, `DJANGO_NUM_PROXIES`)도 운영과 같습니다. web은 같은 컨테이너의 `tls.conf`(127.0.0.1)만 신뢰하는 앞단으로 둡니다(`NGINX_TRUSTED_PROXIES`).
+- 백엔드는 운영과 같이 일반 사용자(app)로 실행되고, HTTPS·요청 제한 설정(`DJANGO_SECURE_*`, `DJANGO_NUM_PROXIES`)도 운영과 같습니다. web은 같은 컨테이너의 `tls.conf`(127.0.0.1)만 신뢰하는 앞단으로 둡니다(`NGINX_TRUSTED_PROXIES`). 관리자 페이지는 운영과 같이 기본 차단이며, 관리자 화면을 검사할 때만 `.env.security`의 `ADMIN_ALLOWED_CIDRS`에 검사 도구의 IP를 넣습니다.
 - 포트는 VM 안의 `127.0.0.1`에만 열립니다: `https://localhost:8443`(앱), `http://localhost:8080`(운영 nginx 그대로), `http://localhost:8025`(Mailpit).
 - 외부 API 키(Google·NAVITIME·Anthropic·카카오·네이버)는 `.env.security`에 무엇을 넣든 Compose에서 빈 값으로 고정됩니다. NAVITIME·Google Routes·예약 확인서 분석도 꺼져 있습니다.
 - 메일은 내부 Mailpit에만 쌓입니다.
@@ -82,6 +82,10 @@ VM 스냅샷은 ① VM 설치 직후 ② 이미지·인증서 준비 후 ③ 가
 - 여행 정보 검색(RAG) 모델은 내려받지 않습니다(`HF_HUB_OFFLINE=1`). 필요하면 준비 단계에서 모델 캐시를 `hf-cache` 볼륨에 넣어 둡니다.
 - 지도·장소 사진·환율·날씨 등 외부 조회는 연결 실패로 동작하지 않습니다. 실패 처리가 안전한지도 점검 대상입니다.
 - 자체 서명 인증서라 브라우저·스캐너에서 인증서 경고를 무시하도록 설정해야 합니다(30일 유효).
+
+## VM에서 다시 검증할 항목
+
+- `trips.tests.test_reservations.PdfSecurityTests.test_worker_is_killed_when_it_uses_too_much_cpu`: 개발 PC(Docker Desktop·WSL2)에서는 30초 시간 초과로 실패합니다. CPU 제한(SIGXCPU) 자체는 동작하지만, WSL의 코어 덤프 처리기(`/proc/sys/kernel/core_pattern` = `|/wsl-capture-crash …`)가 종료된 프로세스를 처리하는 데 약 30초가 걸립니다(코어 덤프를 끄면 1초 안에 종료). 테스트의 시간 제한은 바꾸지 않았으며, Ubuntu VM에서 통과하는지 확인합니다.
 
 ## 다음 단계 (각 단계 승인 후 진행)
 

@@ -91,3 +91,23 @@ class PhoneVerification(models.Model):
 
     def __str__(self) -> str:
         return f"{self.phone} ({self.created_at:%Y-%m-%d %H:%M})"
+
+
+class RateLimitBucket(models.Model):
+    """
+    요청 제한(accounts.throttling) 기록. 여러 Gunicorn worker·컨테이너가 같은 횟수를 보도록 PostgreSQL에 둔다.
+    key: 제한 구분(범위 + 사용자 id 또는 접속 IP)을 SECRET_KEY 파생 키로 HMAC-SHA256 한 값. IP·사용자 id를 그대로 저장하지 않는다.
+    history: 제한 기간 안의 요청 시각(Unix 초, 최근 것이 앞). 행을 잠근 채 확인·기록해 동시 요청에도 한도를 넘지 않는다.
+    expires_at: 마지막 요청 + 제한 기간. 지난 행은 새 구분이 생길 때 요청 기록이 끝난 뒤 따로 지운다.
+    """
+
+    key = models.CharField("구분 키 해시", max_length=64, unique=True)
+    history = models.JSONField("요청 시각", default=list)
+    expires_at = models.DateTimeField("만료 시각", db_index=True)
+
+    class Meta:
+        verbose_name = "요청 제한 기록"
+        verbose_name_plural = "요청 제한 기록"
+
+    def __str__(self) -> str:
+        return f"{self.key[:12]}… ({len(self.history)})"

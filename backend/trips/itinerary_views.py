@@ -22,9 +22,9 @@ from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
+from accounts.throttling import ScopedRateThrottle, UserRateThrottle, consume
 from guides import search as guide_search
 
 from . import ai_planner, ai_usage, chat_guard, legs, places, rag_policy, registration, route_planner, routes
@@ -727,15 +727,8 @@ def apply_changes(trip, days, additions, remove_ids, moves):
 class _AiThrottle(UserRateThrottle):
     """
     AI 요청 제한(사용자별). 모든 제한을 통과했을 때만 한 번으로 센다
-    (한 제한에 걸려 거절된 요청이 다른 제한의 횟수를 쓰지 않게).
+    (한 제한에 걸려 거절된 요청이 다른 제한의 횟수를 쓰지 않게 — accounts.throttling.consume이 한꺼번에 확인·기록한다).
     """
-
-    def throttle_success(self):
-        return True
-
-    def record(self):
-        self.history.insert(0, self.now)
-        self.cache.set(self.key, self.history, self.duration)
 
 
 class AiMinuteThrottle(_AiThrottle):
@@ -758,7 +751,7 @@ def _check_ai_limits(request, view):
     서버가 미리 거절한 요청(프롬프트 인젝션)은 이 확인 전에 끝나므로 세지 않는다.
     """
     throttles = [AiMinuteThrottle(), AiDayThrottle()]
-    denied = [throttle for throttle in throttles if not throttle.allow_request(request, view)]
+    denied = consume(throttles, request, view)
     if denied:
         wait = max(int(throttle.wait() or 0) for throttle in denied)
         scope = "ai_day" if any(throttle.scope == "ai_day" for throttle in denied) else "ai_minute"
@@ -767,8 +760,6 @@ def _check_ai_limits(request, view):
             status=status.HTTP_429_TOO_MANY_REQUESTS,
             headers={"Retry-After": str(max(wait, 1))},
         )
-    for throttle in throttles:
-        throttle.record()
     return None
 
 

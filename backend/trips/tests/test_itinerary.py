@@ -6,6 +6,8 @@ from django.core.cache import cache
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from accounts.models import RateLimitBucket
+
 from .. import ai_planner, chat_guard
 from ..models import Hotel, ItineraryItem, Trip
 from ..packing import DEFAULT_PACKING_ITEMS
@@ -538,8 +540,9 @@ class ChatScopeTests(APITestCase):
         return ai_planner.PlanResponse(**fields)
 
     def ask(self, text, plan=None):
-        # 응답 범위만 확인하는 테스트라 AI 요청 제한(1분 10회) 횟수는 매번 비운다.
+        # 응답 범위만 확인하는 테스트라 AI 요청 제한(1분 10회) 횟수는 매번 비운다(요청 제한 기록은 DB에 있다).
         cache.clear()
+        RateLimitBucket.objects.all().delete()
         with mock.patch("trips.ai_planner.propose", return_value=plan or self.plan()) as propose:
             response = self.client.post(f"/api/v1/trips/{self.trip.pk}/ai/propose/",
                                         {"messages": [{"role": "user", "content": text}]}, format="json")

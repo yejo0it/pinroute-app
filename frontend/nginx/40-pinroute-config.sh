@@ -5,6 +5,8 @@
 #   (".example.com"은 example.com과 하위 도메인). 모든 Host를 받는 "*"는 쓰지 않는다.
 # - NGINX_TRUSTED_PROXIES (쉼표 구분, 기본 없음): HTTPS를 끝내는 앞단의 IP·CIDR. 이 주소에서 온 요청의
 #   X-Forwarded-Proto·X-Forwarded-For만 믿는다.
+# - ADMIN_ALLOWED_CIDRS (쉼표 구분, 기본 없음): Django 관리자(/admin/)에 들어올 수 있는 실제 접속 IP·CIDR.
+#   비어 있으면 관리자 페이지를 모두 막는다(403).
 # 형식에 맞지 않는 값이 있으면 nginx를 시작하지 않는다(잘못된 설정으로 모든 헤더를 믿거나 모든 Host를 받지 않도록).
 set -eu
 # 값에 *가 있어도 파일 이름으로 펼치지 않는다(그대로 검사해 거부한다).
@@ -16,6 +18,15 @@ mkdir -p "$OUT"
 fail() {
     echo "[pinroute] $1" >&2
     exit 1
+}
+
+# IP·CIDR 형식을 확인하고, 모든 주소(0.0.0.0/0, ::/0)는 거부한다. 사용: check_cidr 변수이름 값
+check_cidr() {
+    echo "$2" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$|^[0-9A-Fa-f:]+(/[0-9]{1,3})?$' \
+        || fail "$1에 IP·CIDR이 아닌 값이 있습니다: $2"
+    case "$2" in
+        0.0.0.0/0 | ::/0) fail "$1에 모든 주소($2)를 넣을 수 없습니다." ;;
+    esac
 }
 
 names=""
@@ -31,11 +42,7 @@ echo "server_name$names;" > "$OUT/server_names.conf"
 : > "$OUT/trusted_proxies.geo"
 : > "$OUT/real_ip.conf"
 for cidr in $(echo "${NGINX_TRUSTED_PROXIES:-}" | tr ',' ' '); do
-    echo "$cidr" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$|^[0-9A-Fa-f:]+(/[0-9]{1,3})?$' \
-        || fail "NGINX_TRUSTED_PROXIES에 IP·CIDR이 아닌 값이 있습니다: $cidr"
-    case "$cidr" in
-        0.0.0.0/0 | ::/0) fail "NGINX_TRUSTED_PROXIES에 모든 주소($cidr)를 넣을 수 없습니다." ;;
-    esac
+    check_cidr NGINX_TRUSTED_PROXIES "$cidr"
     echo "$cidr 1;" >> "$OUT/trusted_proxies.geo"
     echo "set_real_ip_from $cidr;" >> "$OUT/real_ip.conf"
 done
@@ -43,4 +50,12 @@ if [ -s "$OUT/real_ip.conf" ]; then
     printf 'real_ip_header X-Forwarded-For;\nreal_ip_recursive on;\n' >> "$OUT/real_ip.conf"
 fi
 
-echo "[pinroute] server_name:$names / trusted proxies: ${NGINX_TRUSTED_PROXIES:-(없음)}"
+# 관리자 페이지 접근 목록. 목록 뒤에 항상 deny all을 두어, 비어 있으면 모두 막는다.
+: > "$OUT/admin_access.conf"
+for cidr in $(echo "${ADMIN_ALLOWED_CIDRS:-}" | tr ',' ' '); do
+    check_cidr ADMIN_ALLOWED_CIDRS "$cidr"
+    echo "allow $cidr;" >> "$OUT/admin_access.conf"
+done
+echo "deny all;" >> "$OUT/admin_access.conf"
+
+echo "[pinroute] server_name:$names / trusted proxies: ${NGINX_TRUSTED_PROXIES:-(없음)} / admin: ${ADMIN_ALLOWED_CIDRS:-(차단)}"
