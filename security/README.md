@@ -89,6 +89,18 @@ VM 스냅샷은 ① VM 설치 직후 ② 이미지·인증서 준비 후 ③ 가
 - VM 보안 검사에서는 브라우저를 포함한 모든 외부 통신을 네트워크 수준(VM 방화벽)에서 막고, 막혔는지를 먼저 검증합니다.
 - 실제 외부 API 연동 검증(지도 타일·마커, 장소 사진, 카카오 공유 완료, 소셜 로그인 콜백 — CSP 차단 모드 전환 전 확인 항목)은 이 격리 환경과 분리해, 실제 운영 데이터·운영 API 키 없이 별도로 진행합니다.
 
+## 의존성 취약점 판단 기록 (2026-12-16)
+
+수정판이 없거나 메이저 업그레이드가 필요해 이번에 고치지 않은 항목입니다. 배포 직전과 VM 보안 검사 직전에 pip-audit·npm audit·Trivy를 다시 실행해 배포 차단 수준이 새로 생겼는지 확인합니다. 결과 파일은 `security/reports/dependency/`(Git 제외)에 있습니다.
+
+| 항목 | 위치 | 판단 | 근거·완화 |
+| --- | --- | --- | --- |
+| react-router 6.30.6 (GHSA-wrjc-x8rr-h8h6, GHSA-337j-9hxr-rhxg, GHSA-7m2v-44vx-v55w, GHSA-x8j4-g9rr-8j87) | 브라우저 번들 | 추후(메이저 7 필요) | 로그인 후 돌아갈 경로는 URL이 아닌 앱 내부 상태(라우터 state·sessionStorage)에서만 오고 `safeReturnPath`가 다시 거른다. `<Link>` 대상은 모두 앱 상수다. `deserializeErrors`·`redirect()`는 데이터 라우터·SSR 전용이라 쓰지 않는다(BrowserRouter). ReDoS는 사용자 자신의 탭에만 영향 |
+| vite 5.4.21, esbuild 0.21.5 | 개발 서버 | 추후(메이저 필요) | 운영 이미지에 없음. DEV 포트는 127.0.0.1에만 연다 |
+| Debian 13 OS 패키지 HIGH 52건(util-linux, sqlite, perl, ncurses, systemd 등) | 백엔드 이미지 | 수정판 없음 | `apt-get upgrade`로 나온 수정은 반영한다. 로컬 권한·마운트 관련이 대부분이고 컨테이너는 일반 사용자(uid 10001)로 실행. sqlite는 쓰지 않음(PostgreSQL) |
+| pip 안의 `vendor.txt`에 적힌 setuptools 70.3.0(CVE-2025-47273 등) | 백엔드 이미지 | 해당 없음 | pip가 내부에 넣은 `pkg_resources`의 출처 표시이며 취약한 `package_index` 코드는 들어 있지 않다. 최신 pip에도 같은 표시 |
+| Node 20(지원 종료) | 프런트엔드 빌드 단계·DEV | 추후 | 운영 이미지(nginx)에는 포함되지 않음. Node 24 LTS 전환은 프런트엔드 메이저 업그레이드와 함께 결정 |
+
 ## VM에서 다시 검증할 항목
 
 - `trips.tests.test_reservations.PdfSecurityTests.test_worker_is_killed_when_it_uses_too_much_cpu`: 개발 PC(Docker Desktop·WSL2)에서는 30초 시간 초과로 실패합니다. CPU 제한(SIGXCPU) 자체는 동작하지만, WSL의 코어 덤프 처리기(`/proc/sys/kernel/core_pattern` = `|/wsl-capture-crash …`)가 종료된 프로세스를 처리하는 데 약 30초가 걸립니다(코어 덤프를 끄면 1초 안에 종료). 테스트의 시간 제한은 바꾸지 않았으며, Ubuntu VM에서 통과하는지 확인합니다.
