@@ -4,9 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.1/css/all.min.css" rel="stylesheet">
-    <!-- 로고 워드마크용 Pretendard (font-brand) -->
-    <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
+    <!-- 외부 CDN 스타일시트는 버전을 고정하고 SRI(integrity)로 내용이 바뀌지 않았는지 확인한다.
+         버전을 바꿀 때는 새 파일의 sha384 해시로 integrity도 함께 바꾼다. -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.1/css/all.min.css" rel="stylesheet" integrity="sha384-vp86vTRFVJgpjF9jiIGPEEqYqlDwgyBgEF109VFjmqGmIY/Y4HV4d3Gp2irVfcrp" crossorigin="anonymous">
+    <!-- 로고 워드마크용 Pretendard (font-brand). CDN이 즉석에서 줄인 .min.css는 해시가 바뀔 수 있어, 패키지에 든 원본 파일을 쓴다. -->
+    <link href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.css" rel="stylesheet" integrity="sha384-STKhRt1NV3HXjdmg+AShIj4xPalD60MD7yH6ukZ6j92lz4b5f/7O/FB+LFVBipAU" crossorigin="anonymous">
     <meta name="description" content="트립, 트립!(Trip, Trip!) - 여행지·항공권·숙소를 등록하고 AI와 함께 여행 일정을 계획하는 서비스" />
     <meta name="application-name" content="트립, 트립!" />
     <meta name="apple-mobile-web-app-title" content="트립, 트립!" />
